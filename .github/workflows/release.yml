@@ -1,0 +1,56 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: "!startsWith(github.ref, 'refs/tags/v')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Test and build OpenWrt IPKs and APKs
+        run: sh tools/build.sh
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Test and build OpenWrt IPKs and APKs
+        run: sh tools/build.sh
+      - name: Verify release tag
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(cat src/VERSION)"
+          grep -Ex '[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+' src/VERSION
+          /usr/bin/python3 -c 'import cryptography' || sudo apt-get install -y python3-cryptography
+      - name: Sign release manifest
+        env:
+          WAN_TELEGRAM_RELEASE_KEY: ${{ secrets.WAN_TELEGRAM_RELEASE_KEY }}
+        run: /usr/bin/python3 -I tools/sign.py
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.ipk dist/*.apk dist/manifest.json dist/manifest.sig dist/manifest.usig install.sh \
+            --verify-tag --draft --title "WAN Pulse $GITHUB_REF_NAME" --notes-file docs/RELEASE.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

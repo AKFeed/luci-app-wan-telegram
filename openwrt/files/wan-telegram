@@ -1,0 +1,231 @@
+#!/bin/sh
+# Keep event state and the delivery queue in tmpfs.
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+unset http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+cfg=/etc/wan-telegram
+run=/var/run/wan-telegram
+[ -d "$run" ] || mkdir -p "$run" || exit 1
+cd "$run" || exit 1
+note() { logger -t wan-telegram "$*"; }
+send() (
+    result=$(printf '%s' "$1" | tr '|' '\n' | /usr/libexec/wan-tg "${2:-notify}")
+    rc=$?
+    case "$rc" in
+      0) note "Telegram accepted the event ($result)";;
+      2) note "Check the bot or recipient ($result)";;
+      3) note 'Telegram requested a delay';;
+      *) note "No delivery confirmation ($result)";;
+    esac
+    exit "$rc"
+)
+sample() (
+    exec 8>state.lock
+    flock 8 || exit 1
+    exec /usr/libexec/wan-tg sample
+)
+head_event() (
+    exec 8>state.lock; flock 8 || exit 1
+    [ -s queue ] && head -n 1 queue
+)
+pop_event() (
+    exec 8>state.lock; flock 8 || exit 1
+    [ -s queue ] && [ "$(head -n 1 queue)" = "$1" ] || exit 1
+    tail -n +2 queue > next && mv next queue
+)
+drain() (
+    exec 9>send.lock
+    flock -n 9 || exit 0
+    if [ -s boot.pending ]; then
+        outcome=$(/usr/libexec/wan-tg boot-send)
+        [ -z "$outcome" ] || note "Startup notification ($outcome)"
+    fi
+    grep -qx paused "$cfg/bot" && exit 0
+    n=0
+    while [ "$n" -lt 6 ]; do
+        item=$(head_event) || exit 0
+        [ -n "$item" ] || exit 0
+        n=$((n+1))
+        ts=${item%%|*}
+        if [ $(($(date +%s)-ts)) -gt 86400 ]; then
+            pop_event "$item" || exit 1
+            continue
+        fi
+        # An additional short retry covers a proxy that is still reconnecting.
+        send "${item#*|}"; rc=$?
+        if [ "$rc" = 1 ]; then
+            sleep 5
+            send "${item#*|}" retry; rc=$?
+        fi
+        case "$rc" in
+            0) pop_event "$item" || exit 1;;
+            2) pop_event "$item"; exit 1;;
+            *) exit 1;;
+        esac
+        [ -s queue ] && sleep 2
+    done
+)
+# Local SSH command only. Do not expose package removal via rpcd.
+uninstall_pulse() (
+    lang=ru
+    if [ -L "$cfg" ] || [ -L "$run" ]; then
+        echo 'WAN Pulse: unsafe directory / небезопасный путь к данным.' >&2
+        exit 1
+    fi
+    [ ! -f "$cfg/language" ] || [ -L "$cfg/language" ] || read -r lang <"$cfg/language" || :
+    tell() { if [ "$lang" = en ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+    if command -v opkg >/dev/null 2>&1; then
+        installed() { opkg status "$1" 2>/dev/null | grep -q '^Status: .* installed$'; }
+        remove_pkg() { opkg remove "$1"; }
+    else
+        command -v apk >/dev/null 2>&1 || exit 1
+        installed() { apk info -e "$1" >/dev/null 2>&1; }
+        remove_pkg() { apk del "$1"; }
+    fi
+    case "$#:${1:-}" in
+        0:) purge=0;;
+        1:--purge) purge=1;;
+        *) echo "wan-telegram uninstall [--purge]" >&2; exit 2;;
+    esac
+    set --
+    for pkg in wan-telegram-vpn luci-app-wan-telegram; do
+        if installed "$pkg"; then set -- "$@" "$pkg"; fi
+    done
+    if [ "$#" -eq 0 ]; then
+        tell 'WAN Pulse не установлен.' 'WAN Pulse is not installed.'
+        exit 0
+    fi
+    tell "К удалению: $*" "To remove: $*"
+    if [ "$purge" = 1 ]; then
+        tell 'Будут удалены настройки WAN Pulse, токен, ID чата, сохранённые серверы и журнал.' \
+             'WAN Pulse settings, bot token, chat ID, saved servers and event history will be deleted.'
+        tell 'Бот в Telegram и другие роутеры сохранят свои настройки.' \
+             'The Telegram bot and other routers will keep their settings.'
+    else
+        tell 'Настройки и токен останутся в /etc/wan-telegram/.' 'Settings and bot token will remain in /etc/wan-telegram/.'
+    fi
+    if [ "$purge" = 1 ]; then
+        tell 'Чтобы удалить WAN Pulse вместе с настройками, введи DELETE. Enter — отмена.' \
+             'Type DELETE to remove WAN Pulse and its settings. Press Enter to cancel.'
+        IFS= read -r answer || exit 1
+        [ "$answer" = DELETE ] || exit 0
+    else
+        tell 'Удалить WAN Pulse? [y/N]' 'Remove WAN Pulse? [y/N]'
+        IFS= read -r answer || exit 1
+        case "$answer" in y|Y|yes|да|Да|д|Д) :;; *) exit 0;; esac
+    fi
+
+    # Only files created by WAN Pulse. Never recurse into backup or user folders.
+    settings='bot routes routes.previous language alert-language auto-update boot.json'
+    runtime='queue queue.previous next last monitor.json journal.json delivery boot.pending scan.json updates.json next-check'
+    locks='upgrade.lock send.lock scan.lock state.lock journal.json.lock delay.lock reserve-delay.lock speed-delay.lock'
+    unsafe() {
+        tell 'Проверь пути к файлам WAN Pulse. Удаление остановлено.' \
+             'Check the WAN Pulse data paths. Removal stopped.' >&2
+        exit 1
+    }
+    check_paths() {
+        [ ! -L "$cfg" ] && [ ! -L "$run" ] || unsafe
+        for file in $locks; do
+            [ ! -L "$run/$file" ] || unsafe
+        done
+        [ "$purge" = 1 ] || return 0
+        for file in $settings; do
+            [ ! -d "$cfg/$file" ] || unsafe
+        done
+        for file in $runtime; do
+            [ ! -d "$run/$file" ] || unsafe
+        done
+    }
+    check_paths
+    exec 7>>upgrade.lock 8>>send.lock 9>>scan.lock 6>>state.lock 5>>journal.json.lock
+    if ! flock -n 7 || ! flock -n 8 || ! flock -n 9 || ! flock -n 6 || ! flock -n 5 || [ -s queue ] || [ -s boot.pending ]; then
+        tell 'WAN Pulse занят. Повтори попытку позже.' 'WAN Pulse is busy. Try again later.' >&2
+        exit 1
+    fi
+    for pkg in "$@"; do
+        if ! remove_pkg "$pkg" || installed "$pkg"; then
+            tell 'Не удалось удалить пакет. Настройки сохранены.' 'Package removal failed. Settings kept.' >&2
+            exit 1
+        fi
+    done
+    if [ "$purge" = 1 ]; then
+        check_paths
+        failed=0
+        for file in $settings; do rm -f "$cfg/$file" || failed=1; done
+        for file in $runtime $locks; do rm -f "$run/$file" || failed=1; done
+        # An interrupted atomic write can leave a private copy with a numeric suffix.
+        for file in "$cfg"/.wtg-[0-9]* "$run"/.wtg-[0-9]*; do
+            case "${file##*/.wtg-}" in *[!0-9]*) continue;; esac
+            rm -f "$file" || failed=1
+        done
+        if [ "$failed" != 0 ]; then
+            tell 'Пакеты удалены, но часть данных WAN Pulse осталась. Проверь /etc/wan-telegram/ и /var/run/wan-telegram/.' \
+                 'Packages removed, but some data remains. Check /etc/wan-telegram/ and /var/run/wan-telegram/.' >&2
+            exit 1
+        fi
+        cd / || exit 1
+        rmdir "$run" 2>/dev/null || :
+        if [ -d "$cfg" ] && ! rmdir "$cfg" 2>/dev/null; then
+            tell 'Посторонние файлы в /etc/wan-telegram/ сохранены.' 'Unrelated files in /etc/wan-telegram/ were preserved.'
+        fi
+        tell 'WAN Pulse и его настройки удалены.' 'WAN Pulse and its settings were removed.'
+        exit 0
+    fi
+    tell 'WAN Pulse удалён.' 'WAN Pulse was removed.'
+)
+case "$1" in
+    uninstall) shift; uninstall_pulse "$@"; exit $?;;
+    boot|shutdown|install)
+        [ -s "$cfg/bot" ] && grep -qx startup "$cfg/bot" || exit 0
+        exec 8>state.lock
+        tries=0
+        until flock -n 8; do
+            [ "$tries" -lt 4 ] || { note "Startup marker lock busy ($1)"; exit 1; }
+            tries=$((tries+1))
+            sleep 1
+        done
+        /usr/libexec/wan-tg "$1" || { note "Unable to update startup marker ($1)"; exit 1; }
+        ;;
+    policy) /usr/libexec/wan-tg policy;;
+    baseline) [ -s "$cfg/bot" ] && sample >/dev/null; exit 0;;
+    event|check)
+        if [ "$1" = check ]; then
+            read -r up rest </proc/uptime
+            next=0
+            [ ! -f next-check ] || read -r next <next-check
+            if [ "${up%%.*}" -ge "${next:-0}" ]; then
+                /usr/libexec/wan-tg maintain daily </dev/null >/dev/null 2>&1 &
+            fi
+        fi
+        [ -s "$cfg/bot" ] || exit 0
+        current=$(sample) || { note "Unable to update link state"; exit 1; }
+        schedule_check() {
+            [ "$1" -gt 0 ] || return 0
+            (
+                flock -n 7 || exit 0
+                sleep "$1" || exit 1
+                exec 7>&-
+                exec "$0" check
+            ) 7>"$2" </dev/null >/dev/null 2>&1 &
+        }
+        case "$current" in
+            *:*:*)
+                deadlines=${current#*:}
+                current=${current%%:*}
+                timer=delay.lock
+                [ "$current" != wan ] || timer=reserve-delay.lock
+                schedule_check "${deadlines%%:*}" "$timer"
+                schedule_check "${deadlines#*:}" speed-delay.lock
+                ;;
+        esac
+        case "$current" in wan|wan2) if [ -s queue ] || [ -s boot.pending ]; then drain; fi;; esac
+        # Reuse the minute watchdog. Never hold the delivery lock during probes.
+        if [ "$1" = check ] && { [ "$current" = wan ] || [ "$current" = wan2 ] || grep -qx paused "$cfg/bot"; } && [ -x /usr/libexec/wan-tg-vless ] && [ -s /etc/tachyon-core/config.json ] && ! grep -qxE 'direct|primary-only' "$cfg/bot"; then
+            # A long scan must not make crond skip the next link check.
+            # The worker owns scan.lock and never inherits send.lock.
+            /usr/libexec/wan-tg watch </dev/null >/dev/null 2>&1 &
+        fi
+        exit 0;;
+    *) exit 2;;
+esac

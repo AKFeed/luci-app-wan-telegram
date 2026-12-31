@@ -1,0 +1,13 @@
+/vendor/
+/wan-tg
+/wan-tg-vless
+/test-arm64
+/dist/
+__pycache__/
+*.ipk
+*.dpapi
+*.key
+*.pem
+.env
+/build/
+/src/vendor/

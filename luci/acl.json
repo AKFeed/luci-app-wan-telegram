@@ -1,0 +1,7 @@
+{
+ "luci-app-wan-telegram":{
+  "description":"Manage Telegram uplink notifications",
+  "read":{"ubus":{"wan-telegram":["status"]}},
+  "write":{"ubus":{"wan-telegram":["save","check","test","rescan","update","language","alert_language","clear_history","trim_history"]}}
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "admin/services/wan-telegram":{
+  "title":"WAN Pulse",
+  "order":43,
+  "action":{"type":"view","path":"wan-telegram"},
+  "depends":{"acl":["luci-app-wan-telegram"]}
+ }
+}

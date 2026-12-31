@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# After boot mounts pstore, before mwan3 and network. Mark clean shutdown
+# before services are stopped. Ordinary start/stop/restart are no-ops.
+START=14
+STOP=01
+
+boot() {
+    /usr/sbin/wan-telegram boot
+}
+
+shutdown() {
+    /usr/sbin/wan-telegram shutdown
+}

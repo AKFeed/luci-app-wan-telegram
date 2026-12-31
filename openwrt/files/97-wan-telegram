@@ -1,0 +1,11 @@
+#!/bin/sh
+# Older installations may already have the hook in /etc/mwan3.user.
+case "$ACTION" in
+    ifup|ifdown|connected|disconnected)
+        if [ -x /usr/sbin/wan-telegram ] && [ -s /etc/wan-telegram/bot ] &&
+           { [ "$INTERFACE" = wan ] || [ "$INTERFACE" = wan2 ] || grep -Fq '"name":"'"$INTERFACE"'"' /etc/wan-telegram/bot; } &&
+           ! grep -Eq '^[[:space:]]*/usr/sbin/wan-telegram[[:space:]]+event([[:space:]]|$)' /etc/mwan3.user 2>/dev/null; then
+            /usr/sbin/wan-telegram event </dev/null >/dev/null 2>&1 &
+        fi
+        ;;
+esac

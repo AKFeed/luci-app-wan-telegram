@@ -1,0 +1,19 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] && [ "$IPKG_NO_SCRIPT" != "1" ] || exit 0
+[ "$1" != "upgrade" ] || exit 0
+for f in /etc/rc.d/S14wan-telegram /etc/rc.d/K01wan-telegram; do
+    [ ! -L "$f" ] || rm -f "$f"
+done
+rm -f /etc/wan-telegram/boot.json /var/run/wan-telegram/boot.pending
+rm -f /var/run/wan-telegram/journal.json /var/run/wan-telegram/delivery
+# Keep root-only settings for a future reinstall. Do not edit user hooks.
+jobs=/etc/crontabs/root
+if grep -Fq '# luci-app-wan-telegram' "$jobs" 2>/dev/null; then
+    sed -i '/\/usr\/sbin\/wan-telegram check .*# luci-app-wan-telegram$/d' "$jobs"
+    /etc/init.d/cron enabled && /etc/init.d/cron restart
+fi
+for cache in /tmp/luci-indexcache.*.json; do [ ! -f "$cache" ] || rm -f "$cache"; done
+# Keep the menu refresh alive if the SSH terminal closes immediately.
+trap '' HUP
+( sleep 2; /etc/init.d/rpcd reload ) </dev/null >/dev/null 2>&1 &
+exit 0

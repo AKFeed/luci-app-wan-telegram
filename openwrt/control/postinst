@@ -1,0 +1,23 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] && [ "$IPKG_NO_SCRIPT" != "1" ] || exit 0
+umask 077
+mkdir -p /etc/wan-telegram /var/run/wan-telegram || exit 1
+chmod 700 /etc/wan-telegram /var/run/wan-telegram || exit 1
+/etc/init.d/wan-telegram enable || exit 1
+if [ -f /etc/wan-telegram/bot ]; then
+    chmod 600 /etc/wan-telegram/bot
+    /usr/sbin/wan-telegram install || exit 1
+    if [ ! -s /var/run/wan-telegram/monitor.json ]; then /usr/sbin/wan-telegram baseline; fi
+fi
+jobs=/etc/crontabs/root
+if ! grep -Eq '^[^#]*/usr/sbin/wan-telegram[[:space:]]+check([[:space:]]|$)' "$jobs" 2>/dev/null; then
+    mkdir -p /etc/crontabs || exit 1
+    printf '\n%s\n' '* * * * * /usr/sbin/wan-telegram check >/dev/null 2>&1 # luci-app-wan-telegram' >> "$jobs" || exit 1
+    /etc/init.d/cron enabled && /etc/init.d/cron restart
+fi
+for cache in /tmp/luci-indexcache.*.json; do [ ! -f "$cache" ] || rm -f "$cache"; done
+# An SSH client may close the terminal as soon as opkg returns. Ignore HUP
+# before forking so the delayed LuCI method refresh survives that exit.
+trap '' HUP
+( sleep 2; /etc/init.d/rpcd reload ) </dev/null >/dev/null 2>&1 &
+exit 0
