@@ -124,13 +124,9 @@ func updateInfo() updateState {
 	json.Unmarshal(b, &u)
 	return u
 }
-func updateStatus() obj {
+func updateStatus() obj { return currentUpdate(lockBusy("upgrade")) }
+func currentUpdate(busy bool) obj {
 	u := updateInfo()
-	f := lock("upgrade")
-	busy := f == nil
-	if !busy {
-		f.Close()
-	}
 	return obj{"version": version, "auto": autoEnabled(), "info": u, "available": newer(u.Latest, version), "busy": busy}
 }
 func download(path, target string, limit int64) bool {
@@ -269,7 +265,7 @@ func launchUpdate(op string) obj {
 	if op == "remove" && config().Backup && config().valid() {
 		return obj{"error": "inuse"}
 	}
-	if updateStatus()["busy"] == true {
+	if lockBusy("upgrade") {
 		return obj{"error": "busy"}
 	}
 	bin, e := os.Executable()

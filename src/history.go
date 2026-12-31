@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"html"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -102,10 +101,11 @@ func (j *journal) add(e entry) {
 	}
 	// Preserve the wall second across refreshes, even at a minute boundary.
 	e.Time = time.Now().Unix()
-	j.Entries = append([]entry{e}, j.Entries...)
-	if len(j.Entries) > journalLimit {
-		j.Entries = j.Entries[:journalLimit]
+	if len(j.Entries) < journalLimit {
+		j.Entries = append(j.Entries, entry{})
 	}
+	copy(j.Entries[1:], j.Entries)
+	j.Entries[0] = e
 }
 
 func (j journal) recent(nowMS, upMS int64) []entry {
@@ -159,13 +159,6 @@ func portSpeed(root, name string) port {
 	}
 	return p
 }
-func readPort(iface string) port {
-	b, err := exec.Command("/sbin/uci", "-q", "get", "network."+iface+".device").Output()
-	if err != nil {
-		return port{}
-	}
-	return portSpeed("/sys/class/net", strings.TrimSpace(string(b)))
-}
 func (j *journal) observeSpeed(p port, up int64, label string) bool {
 	if p.Device == "" {
 		return false
@@ -215,9 +208,30 @@ func transition(prev, cur monitor, s Settings) entry {
 	return entry{}
 }
 
-func recordSample(p port, up int64, label string, events []entry) {
+// Only skip an idle sample if every writer left the journal untouched and
+// no event can have aged out. Missing or replaced files take the full path.
+type journalHint struct {
+	File   fileStamp
+	Next   int64
+	Device string
+	Speed  int
+}
+
+func (h journalHint) valid(f fileStamp, p port, up int64) bool {
+	return f.Size > 0 && f == h.File && h.Device == p.Device && (p.Speed == 0 || p.Speed == h.Speed) && (h.Next == 0 || up < h.Next)
+}
+func (h *journalHint) record(p port, up int64, label string, events []entry) {
+	if len(events) == 0 && h.valid(stamp(journalFile), p, up) {
+		return
+	}
 	writeJournal(journalFile, func(j *journal) bool {
 		changed := j.observeSpeed(p, up, label)
+		// Capture the stamp under the journal lock. Any write below changes it
+		// atomically, so the next observation will refresh the hint.
+		*h = journalHint{File: stamp(journalFile), Device: p.Device, Speed: j.Speed}
+		if len(j.Entries) > journalKeep {
+			h.Next = j.Entries[len(j.Entries)-1].Up + journalAge
+		}
 		if changed && len(j.Entries) == 0 && len(events) == 0 {
 			events = []entry{{Kind: "port", Label: label, To: p.Speed}}
 		}
@@ -250,9 +264,8 @@ func deliveryEntry(code int, route string, test bool, label, body string) entry 
 	}
 	return e
 }
-func liveStatus(x snapshot, v view) obj {
+func liveStatus(x snapshot, v view, ports []port) obj {
 	j := readJournal(journalFile)
-	ports := x.ports()
 	primary := ports[0]
 	if primary.Device == j.Device && primary.Speed > 0 {
 		if primary.Speed == j.Speed {

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sort"
@@ -18,6 +21,7 @@ import (
 const sourceYAML = "/etc/tachyon/tachyon.yaml"
 const scanFile = runtimeDir + "scan.json"
 const scanLimit = 6
+const confirmationCanceled = -1
 const probeRounds = 3
 const probeTimeoutMS = 3400
 const sampleLimit = 5 * probeRounds
@@ -58,19 +62,19 @@ type measured struct {
 	retained bool
 }
 
-func compatible(n Node) bool {
-	return n.Type == "vless" && n.Flow == "xtls-rprx-vision" && n.Server != "" && n.UUID != "" &&
-		n.Port > 0 && n.Port <= 65535 && n.TLS.Enabled && !n.TLS.Insecure && n.TLS.Name != "" &&
-		(n.Transport == nil || n.Transport.Type == "") && (n.TLS.Reality == nil || !n.TLS.Reality.Enabled)
-}
 func available(nodes []Node) []Node {
+	type endpoint struct {
+		server    string
+		port      int
+		tls, uuid string
+	}
 	var result []Node
-	seen := map[string]bool{}
+	seen := make(map[endpoint]bool)
 	for _, n := range nodes {
-		if !compatible(n) {
+		if !n.Compatible() {
 			continue
 		}
-		key := fmt.Sprintf("%s|%d|%s|%s", n.Server, n.Port, n.TLS.Name, n.UUID)
+		key := endpoint{n.Server, n.Port, n.TLS.Name, n.UUID}
 		if !seen[key] {
 			result = append(result, n)
 			seen[key] = true
@@ -78,24 +82,50 @@ func available(nodes []Node) []Node {
 	}
 	return result
 }
-func sourceID(nodes []Node, yaml []byte) string {
+
+// Keep exactly the legacy fingerprint while reading the YAML one line
+// at a time. Only an unusually long line needs a separate allocation.
+func sourceFingerprint(nodes []Node, yaml io.Reader) (string, error) {
 	h := sha256.New()
-	json.NewEncoder(h).Encode(nodes)
-	// A subscription can be refreshed without changing its outbounds.
-	for len(yaml) > 0 {
-		line, rest, _ := bytes.Cut(yaml, []byte{'\n'})
-		yaml = rest
+	if err := json.NewEncoder(h).Encode(nodes); err != nil {
+		return "", err
+	}
+	reader := bufio.NewReader(yaml)
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			line = bytes.Clone(line)
+			for err == bufio.ErrBufferFull {
+				var more []byte
+				more, err = reader.ReadSlice('\n')
+				line = append(line, more...)
+			}
+		}
+		if err != nil && err != io.EOF {
+			return "", err
+		}
 		if p := bytes.TrimSpace(line); bytes.HasPrefix(p, []byte("last_updated_unix:")) {
 			h.Write(p)
 			h.Write([]byte{'\n'})
 		}
+		if err == io.EOF {
+			break
+		}
 	}
-	return fmt.Sprintf("%x", h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func source() ([]Node, string) {
 	nodes := available(routes(liveConfig))
-	y, _ := os.ReadFile(sourceYAML)
-	return nodes, sourceID(nodes, y)
+	var stream io.Reader = bytes.NewReader(nil)
+	if file, err := os.Open(sourceYAML); err == nil {
+		defer file.Close()
+		stream = file
+	}
+	id, err := sourceFingerprint(nodes, stream)
+	if err != nil {
+		return nil, ""
+	}
+	return nodes, id
 }
 func safeName(n Node, index int) string {
 	tag := strings.TrimSpace(n.Tag)
@@ -124,16 +154,9 @@ func scanStatus() scanReport {
 	}
 	return r
 }
-func scanActive() bool {
-	f := lock("scan")
-	if f == nil {
-		return true
-	}
-	f.Close()
-	return false
-}
+func scanActive() bool { return lockBusy("scan") }
 func publicNodes(active selection) []publicNode {
-	var results = []publicNode{}
+	results := make([]publicNode, 0, min(scanLimit, len(active.Outbounds)))
 	for i, n := range active.Outbounds {
 		if i >= scanLimit {
 			break
@@ -151,13 +174,12 @@ func publicNodes(active selection) []publicNode {
 	}
 	return results
 }
-func publicPool(active selection, hours int64) obj {
+func publicPool(active selection, hours int64, running bool) obj {
 	results := publicNodes(active)
 	r := scanStatus()
 	next := nextScanTime(active, r, hours, time.Now().Unix(), uptime())
 	r.Source = ""
 	r.Inputs = nil
-	running := scanActive()
 	if !running && r.State == "running" {
 		r.State = "interrupted"
 	}
@@ -168,7 +190,7 @@ func order(samples []measured, previous []Node) []measured {
 	for _, n := range previous {
 		existing[historyKey(n)] = true
 	}
-	var good []measured
+	good := make([]measured, 0, len(samples))
 	for _, s := range samples {
 		s.quality = assess(s.Times)
 		if s.Hits < 2 {
@@ -203,7 +225,7 @@ func order(samples []measured, previous []Node) []measured {
 }
 func pick(ranked []measured, confirm func(*Node) int) (selection, string) {
 	var set selection
-	var confirmed []measured
+	confirmed := make([]measured, 0, min(scanLimit, len(ranked)))
 	seen := map[string]bool{}
 	for _, s := range ranked {
 		k := fmt.Sprintf("%s|%d", strings.ToLower(s.Node.Server), s.Node.Port)
@@ -211,6 +233,9 @@ func pick(ranked []measured, confirm func(*Node) int) (selection, string) {
 			continue
 		}
 		code := confirm(&s.Node)
+		if code == confirmationCanceled {
+			return selection{}, "changed"
+		}
 		if code == 429 {
 			return selection{}, "limit"
 		}
@@ -244,6 +269,7 @@ func measure(nodes []Node, progress func(int)) []measured {
 	results := make([]measured, len(nodes))
 	for i, n := range nodes {
 		results[i].Node = n
+		results[i].Times = make([]int64, 0, probeRounds)
 	}
 	// Two concurrent TLS connections, one sample per node in each pass.
 	var workers [2]probeWorker
@@ -307,6 +333,7 @@ func runScan(force bool) {
 		return
 	}
 	r := scanReport{State: "running", Source: id, Candidates: len(nodes), Time: time.Now().Unix()}
+	selectedCount := 0
 	finish := func(state string) {
 		r.State = state
 		r.Time = time.Now().Unix()
@@ -317,7 +344,7 @@ func runScan(force bool) {
 		}
 		saveJSON(scanFile, r)
 		if state == "ok" {
-			logEvent(entry{Kind: "scan", From: r.Candidates, To: len(selected(routeFile).Outbounds)})
+			logEvent(entry{Kind: "scan", From: r.Candidates, To: selectedCount})
 		} else if state != "changed" {
 			logEvent(entry{Kind: "scan-failed"})
 		}
@@ -342,8 +369,8 @@ func runScan(force bool) {
 			time.Sleep(1100 * time.Millisecond)
 		}
 		first = false
-		if !config().usePool() {
-			return 0
+		if cur := config(); !cur.usePool() || cur.Token != s.Token || cur.Chat != s.Chat {
+			return confirmationCanceled
 		}
 		code, _ := request(n, "getChat", s.Token, s.Chat, "", 3400*time.Millisecond)
 		return code
@@ -378,6 +405,7 @@ func runScan(force bool) {
 		finish("io")
 		return
 	}
+	selectedCount = len(set.Outbounds)
 	files[2] = stamp(routeFile)
 	r.Inputs = &files
 	finish("ok")

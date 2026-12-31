@@ -81,3 +81,13 @@ func nextScanTime(old selection, prior scanReport, hours, now, up int64) int64 {
 	remaining := scanRemaining(old, prior, hours, now, up)
 	return (now + max(1, remaining) + 59) / 60 * 60
 }
+
+// Turn the common minute tick into a metadata check in the existing sampler.
+// The asynchronous worker still takes scan.lock and rechecks every condition.
+func (s Settings) needsWatch() bool {
+	if !s.usePool() || !hasVPN() {
+		return false
+	}
+	files := inputs()
+	return files[0].Size > 0 && !scanStatus().unchanged(files, s.ScanHours, uptime())
+}

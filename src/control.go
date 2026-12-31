@@ -16,7 +16,7 @@ import (
 const botFile = configDir + "bot"
 const routeFile = configDir + "routes"
 const liveConfig = "/etc/tachyon-core/config.json"
-const methods = `{"status":{},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":""},"rescan":{},"check":{},"test":{}}`
+const methods = `{"status":{},"poll":{"revision":""},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":""},"rescan":{},"check":{},"test":{}}`
 
 type obj = map[string]any
 type Settings struct {
@@ -182,6 +182,9 @@ func deliver(s Settings, method, message string, backupOnly bool) (int, string) 
 	return 0, "backup"
 }
 func status(s Settings, x snapshot) obj {
+	return fullStatus(s, x, x.ports(), s.Backup && !s.Direct && scanActive(), lockBusy("upgrade"))
+}
+func fullStatus(s Settings, x snapshot, ports []port, scanning, upgrading bool) obj {
 	l := x.links
 	tail := ""
 	if s.valid() && len(s.Chat) > 4 {
@@ -201,10 +204,10 @@ func status(s Settings, x snapshot) obj {
 	count := 0
 	if s.Backup && !s.Direct {
 		set := selected(routeFile)
-		pool = publicPool(set, s.ScanHours)
+		pool = publicPool(set, s.ScanHours, scanning)
 		count = len(set.Outbounds)
 	}
-	return obj{"network": s.Network, "live": liveStatus(x, v), "alert_language": s.Alerts, "language": uiLanguage(), "updates": updateStatus(), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
+	return obj{"network": s.Network, "live": liveStatus(x, v, ports), "alert_language": s.Alerts, "language": uiLanguage(), "updates": currentUpdate(upgrading), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
 }
 func record(code int, route string, test bool, label, body string) {
 	logEvent(deliveryEntry(code, route, test, label, body))
@@ -222,10 +225,17 @@ func lock(name string) *os.File {
 	}
 	return f
 }
+func lockBusy(name string) bool {
+	f := lock(name)
+	if f == nil {
+		return true
+	}
+	f.Close()
+	return false
+}
 func rpc(action string) obj {
-	if action == "status" {
-		s := config()
-		return status(s, s.snapshot())
+	if action == "status" || action == "poll" {
+		return pollStatus(action == "poll")
 	}
 	// A separate method prevents older backends from ignoring a keep option.
 	if action == "clear_history" || action == "trim_history" {
@@ -452,7 +462,7 @@ func dispatch() {
 			fmt.Println(code, route)
 		}
 	case "sample":
-		if !sample() {
+		if !sample(len(os.Args) > 2 && os.Args[2] == "check") {
 			os.Exit(1)
 		}
 	case "policy":

@@ -7,15 +7,17 @@ const rpcCall = (method, params) => rpc.declare({
 });
 const updateRPC=rpcCall('update',['operation']);
 const getStatus = rpcCall('status');
+const pollStatus = rpcCall('poll',['revision']);
+const refreshStatus = d=>d.revision?pollStatus(d.revision).catch(()=>getStatus()):getStatus();
 const clearHistory = rpcCall('clear_history');
 const trimHistory = rpcCall('trim_history');
 const saveSettings = rpcCall('save',['enabled','backup','token','chat','label','channels','startup','delay','reserve_delay','direct','scan_hours','network']);
 const scanPool = rpcCall('rescan'), checkVPN = rpcCall('check'), sendTest = rpcCall('test');
-const english='__EN__';
+const catalog='__EN__';
 const setLanguage=rpcCall('language',['lang']);
 const setAlerts=rpcCall('alert_language',['lang']);
 let language='ru';
-const tr=source=>language==='en'?(english[source]||source):source;
+const tr=id=>catalog[id][language==='en'?1:0];
 const presets=()=> [['0',tr('Сразу')], ['30',tr('30 сек')], ['60',tr('1 мин')], ['120',tr('2 мин')], ['300',tr('5 мин')], ['600',tr('10 мин')], ['900',tr('15 мин')]];
 const draw = {
     pulse:'M2 12h5l4-8 4 16 3-8h4',
@@ -197,8 +199,8 @@ return view.extend({
             if(!document.hidden&&!dirty&&!busy&&!data.updates?.busy){
                 const previous=data;
                 try {
-                    const d=await getStatus();
-                    if(d.ok&&root.isConnected&&data===previous&&!dirty&&!busy){
+                    const d=await refreshStatus(previous);
+                    if(d.ok&&!d.unchanged&&root.isConnected&&data===previous&&!dirty&&!busy){
                         data=d;
                         scanHours.value=d.scan_hours??'3';
                         updatePool(d.pool);
@@ -335,7 +337,8 @@ return view.extend({
             if(u.busy) watch=setTimeout(async()=>{
                 if(!root.isConnected)return;
                 try{
-                    const next=await getStatus();
+                    const next=await refreshStatus(data);
+                    if(next.unchanged){maintenance(data);return;}
                     if(!next.ok)throw Error();
                     if(!dirty&&!busy) fill(next);
                     else {data.updates=next.updates;maintenance(data);controls();}
@@ -473,7 +476,8 @@ return view.extend({
             renderStatus(d);
             controls();
         }
-        let lastOverview='',lastHistory='';
+        const moscowDay=()=>Math.floor((Date.now()+10800000)/86400000);
+        let lastOverview='',lastHistory='',lastDay;
         function renderStatus(d){
             const live=d.live||{};
             const cards=JSON.stringify([d.network,live.states,live.ports,live.selected,live.wan,live.primary,live.standby,d.policy,d.reserve,d.monitored,d.configured,
@@ -483,7 +487,7 @@ return view.extend({
                 lastOverview=cards;
             }
             // Event timestamps change their date prefix at midnight in Moscow.
-            const day=Math.floor((Date.now()+10800000)/86400000);
+            const day=lastDay=moscowDay();
             const events=JSON.stringify([live.events,d.last,d.queued,d.enabled,d.channels,d.delay,d.reserve_delay,day]);
             if(events!==lastHistory){
                 history.update(d);
@@ -496,23 +500,10 @@ return view.extend({
             if(!document.hidden&&visible&&!busy&&!dirty&&!data.updates?.busy&&!root.querySelector('.wp-dashboard :focus')){
                 const previous=data;
                 try{
-                    const d=await getStatus();
+                    const d=await refreshStatus(previous);
                     if(root.isConnected&&d.ok&&data===previous&&!dirty&&!busy&&current!==2){
-                        if(d.pool&&d.scan_hours&&(d.pool.running||d.scan_hours!==data.scan_hours||d.pool.checked!==data.pool?.checked||
-                            d.pool.next!==data.pool?.next||d.pool.scan?.state!==data.pool?.scan?.state)){
-                            data.pool=d.pool;
-                            data.scan_hours=d.scan_hours;
-                            scanHours.value=d.scan_hours;
-                            updatePool(d.pool);
-                            controls();
-                        }
-                        data.live=d.live;
-                        data.last=d.last;
-                        data.queued=d.queued;
-                        data.policy=d.policy;
-                        data.reserve=d.reserve;
-                        data.monitored=d.monitored;
-                        renderStatus(data);
+                        if(!d.unchanged)fill(d);
+                        else if(lastDay!==moscowDay())renderStatus(data);
                     }
                 }catch(_){ /* keep the last confirmed sample */ }
             }

@@ -30,9 +30,6 @@ const address = telegram + ":443"
 const sec = time.Second
 
 func resolve(ctx context.Context, host, dns string) string {
-	if addr := net.ParseIP(host); addr != nil {
-		return host
-	}
 	r := net.Resolver{PreferGo: true, Dial: func(c context.Context, network, addr string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: time.Second}).DialContext(c, "tcp", dns+":53")
 	}}
@@ -53,20 +50,22 @@ func connect(node *Node, deadline time.Time) (inner *tls.Conn, raw net.Conn, fai
 		}
 	}()
 	n := node
-	if n.Type != "vless" || n.Flow != "xtls-rprx-vision" || !n.TLS.Enabled || n.TLS.Insecure || n.TLS.Name == "" || (n.TLS.Reality != nil && n.TLS.Reality.Enabled) || (n.Transport != nil && n.Transport.Type != "") {
+	if !n.Compatible() {
 		return nil, nil, "config"
 	}
 	client, e := vless.NewClient(n.UUID, n.Flow, logger.NOP())
 	if e != nil {
 		return nil, nil, "client"
 	}
-	ip := ""
-	for _, resolver := range []string{"77.88.8.8", "77.88.8.1"} {
-		c, stop := context.WithTimeout(ctx, 1100*time.Millisecond)
-		ip = resolve(c, n.Server, resolver)
-		stop()
-		if ip != "" {
-			break
+	ip := n.Server
+	if net.ParseIP(ip) == nil {
+		for _, resolver := range []string{"77.88.8.8", "77.88.8.1"} {
+			c, stop := context.WithTimeout(ctx, 1100*time.Millisecond)
+			ip = resolve(c, n.Server, resolver)
+			stop()
+			if ip != "" {
+				break
+			}
 		}
 	}
 	if ip == "" {
@@ -133,16 +132,10 @@ func request(n *Node, method, token, chat, text string, budget time.Duration) (i
 		return resp.StatusCode, "response"
 	}
 	var b BotResult
-	if json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&b) != nil || !b.OK {
+	if json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&b) != nil {
 		return 0, "uncertain"
 	}
-	if method == "getChat" && (b.Result.Type != "private" || strconv.FormatInt(b.Result.ID, 10) != chat) {
-		return 400, "invalid"
-	}
-	if method == "sendMessage" && b.Result.MessageID == 0 {
-		return 0, "uncertain"
-	}
-	return 200, "ok"
+	return b.Confirm(method, chat)
 }
 
 func main() {

@@ -22,7 +22,7 @@ send() (
 sample() (
     exec 8>state.lock
     flock 8 || exit 1
-    exec /usr/libexec/wan-tg sample
+    exec /usr/libexec/wan-tg sample "$@"
 )
 head_event() (
     exec 8>state.lock; flock 8 || exit 1
@@ -117,7 +117,7 @@ uninstall_pulse() (
 
     # Only files created by WAN Pulse. Never recurse into backup or user folders.
     settings='bot routes routes.previous language alert-language auto-update boot.json'
-    runtime='queue queue.previous next last monitor.json journal.json delivery boot.pending scan.json updates.json next-check'
+    runtime='queue queue.previous next last monitor.json devices.json journal.json delivery boot.pending scan.json updates.json next-check'
     locks='upgrade.lock send.lock scan.lock state.lock journal.json.lock delay.lock reserve-delay.lock speed-delay.lock'
     unsafe() {
         tell 'Проверь пути к файлам WAN Pulse. Удаление остановлено.' \
@@ -199,7 +199,11 @@ case "$1" in
             fi
         fi
         [ -s "$cfg/bot" ] || exit 0
-        current=$(sample) || { note "Unable to update link state"; exit 1; }
+        current=$(sample "$1") || { note "Unable to update link state"; exit 1; }
+        watch=0
+        case "$current" in
+            "watch "*) watch=1; current=${current#watch };;
+        esac
         schedule_check() {
             [ "$1" -gt 0 ] || return 0
             (
@@ -220,8 +224,7 @@ case "$1" in
                 ;;
         esac
         case "$current" in wan|wan2) if [ -s queue ] || [ -s boot.pending ]; then drain; fi;; esac
-        # Reuse the minute watchdog. Never hold the delivery lock during probes.
-        if [ "$1" = check ] && { [ "$current" = wan ] || [ "$current" = wan2 ] || grep -qx paused "$cfg/bot"; } && [ -x /usr/libexec/wan-tg-vless ] && [ -s /etc/tachyon-core/config.json ] && ! grep -qxE 'direct|primary-only' "$cfg/bot"; then
+        if [ "$watch" = 1 ]; then
             # A long scan must not make crond skip the next link check.
             # The worker owns scan.lock and never inherits send.lock.
             /usr/libexec/wan-tg watch </dev/null >/dev/null 2>&1 &

@@ -55,7 +55,7 @@ df -h /overlay /tmp
 Подключись к роутеру под `root` и выполни команду.
 
 ```sh
-wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.0-r1/install.sh) && sh -c "$wp"
+wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh) && sh -c "$wp"
 ```
 
 1. Выбери язык страницы WAN Pulse и отдельно язык сообщений в Telegram. Доступны русский и английский.
@@ -69,7 +69,7 @@ wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3
 
 Для OpenWrt 24.10 скачай IPK под свою архитектуру из [последнего релиза](https://github.com/AKFeed/luci-app-wan-telegram/releases/latest). В LuCI открой **Система → Программное обеспечение** и загрузи сначала основной пакет. Для APK используй установщик через SSH, он проверит подпись WAN Pulse.
 
-- **luci-app-wan-telegram** — основной пакет, около 3,53 МиБ на AX3000T.
+- **luci-app-wan-telegram** — основной пакет, около 3,51 МиБ на AX3000T.
 - **wan-telegram-vpn** — резервная доставка при сбое Tachyon, ещё 5,56 МиБ на том же роутере. Модуль можно добавить позже в **Настройки → Обновления и модули**.
 
 </details>

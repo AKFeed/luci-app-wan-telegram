@@ -55,7 +55,7 @@ The installer selects a package by the exact architecture reported by the packag
 Log in to the router as `root` and run this command.
 
 ```sh
-wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.0-r1/install.sh) && sh -c "$wp"
+wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh) && sh -c "$wp"
 ```
 
 1. Choose English or Russian for LuCI and Telegram separately.
@@ -69,7 +69,7 @@ The installer fetches the latest stable release and checks the signature and pac
 
 For OpenWrt 24.10, download the IPKs matching your architecture from the [latest release](https://github.com/AKFeed/luci-app-wan-telegram/releases/latest). Open **System → Software** in LuCI and upload the main package first. For APKs use the SSH installer, which checks the WAN Pulse signature before installation.
 
-- **luci-app-wan-telegram** uses about 3.53 MiB on the AX3000T.
+- **luci-app-wan-telegram** uses about 3.51 MiB on the AX3000T.
 - **wan-telegram-vpn** adds 5.56 MiB on that router for fallback delivery. You can install it later from **Settings → Updates and modules**.
 
 </details>
@@ -80,7 +80,7 @@ For OpenWrt 24.10, download the IPKs matching your architecture from the [latest
 Keep the following commands in the same SSH session. Start with a dry run.
 
 ```sh
-f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.0-r1/install.sh && sh "$f" --lang en --check
+f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh && sh "$f" --lang en --check
 ```
 
 After a successful check, choose the options for this router. For example, to install both packages with an English interface and Russian messages, run

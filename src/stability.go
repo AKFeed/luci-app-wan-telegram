@@ -2,16 +2,18 @@ package main
 
 import (
 	"crypto/sha256"
-	"fmt"
-	"sort"
+	"encoding/hex"
+	"slices"
+	"strconv"
 	"strings"
 )
 
 // Keep history tied to the endpoint and credentials, independent of display
 // name, position in the subscription and rank in the previous scan.
 func historyKey(n Node) string {
-	key := fmt.Sprintf("%s\x00%d\x00%s\x00%s", strings.ToLower(n.Server), n.Port, strings.ToLower(n.TLS.Name), n.UUID)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	key := strings.ToLower(n.Server) + "\x00" + strconv.Itoa(n.Port) + "\x00" + strings.ToLower(n.TLS.Name) + "\x00" + n.UUID
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
 
 func validSeries(series []int64) bool {
@@ -45,7 +47,7 @@ func retainHistory(samples []measured, selected []Node) map[string][]int64 {
 	for _, n := range selected {
 		priority[historyKey(n)] = true
 	}
-	h := make(map[string][]int64)
+	h := make(map[string][]int64, min(historyLimit, len(samples)))
 	free := historyLimit - len(priority)
 	for _, s := range samples {
 		key := historyKey(s.Node)
@@ -72,7 +74,8 @@ type stats struct {
 }
 
 func summarize(series []int64) stats {
-	times := make([]int64, 0, len(series))
+	var storage [sampleLimit]int64
+	times := storage[:0]
 	for _, ms := range series {
 		if ms > 0 {
 			times = append(times, ms)
@@ -82,7 +85,7 @@ func summarize(series []int64) stats {
 	if n == 0 {
 		return stats{}
 	}
-	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+	slices.Sort(times)
 	s := stats{hits: n, median: (times[(n-1)/2] + times[n/2]) / 2, peak: times[n-1]}
 	// Mean absolute distance to the median, so even one spike counts.
 	for _, ms := range times {
@@ -98,7 +101,10 @@ func assess(series []int64) quality {
 	if q.Hits < 2 {
 		return q
 	}
-	full := summarize(series)
+	full := recent
+	if len(series) > probeRounds {
+		full = summarize(series)
+	}
 	q.Misses = len(series) - full.hits
 	spread := (recent.deviation + full.deviation) / 2
 	q.Cost = q.MS + 2*spread + int64(probeTimeoutMS*q.Misses)/int64(len(series))

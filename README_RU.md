@@ -41,7 +41,7 @@ df -h /overlay /tmp
 Если удобнее один раз проверить скрипт и запускать с разными параметрами, скачай его в текущей SSH-сессии.
 
 ```sh
-f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.0-r1/install.sh
+f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh
 ```
 
 Сначала можно проверить загрузку и подпись пакетов без установки.

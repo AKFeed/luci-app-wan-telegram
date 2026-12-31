@@ -153,12 +153,9 @@ func (n network) resolve(policy string, states [maxChannels]string) snapshot {
 }
 func (x snapshot) ports() []port {
 	out := make([]port, len(x.Ports))
-	for i, c := range x.Ports {
-		if c.Device != "" {
-			out[i] = portSpeed("/sys/class/net", c.Device)
-		} else {
-			out[i] = readPort(c.Name)
-		}
+	devices := x.network.devices()
+	for i := range x.Ports {
+		out[i] = portSpeed("/sys/class/net", devices[i])
 	}
 	return out
 }

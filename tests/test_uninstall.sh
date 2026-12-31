@@ -34,7 +34,7 @@ seed() {
     for file in bot routes routes.previous alert-language auto-update boot.json .wtg-123; do
         echo dummy >"$cfg/$file"
     done
-    for file in journal.json monitor.json delivery last next scan.json updates.json next-check queue.previous .wtg-453 delay.lock reserve-delay.lock; do
+    for file in journal.json monitor.json devices.json delivery last next scan.json updates.json next-check queue.previous .wtg-453 delay.lock reserve-delay.lock; do
         echo dummy >"$run/$file"
     done
     rm -f "$tmp/removed"

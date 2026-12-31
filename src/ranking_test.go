@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -22,6 +23,13 @@ func TestEligible(t *testing.T) {
 	if r := available([]Node{a, b, c, d, other}); len(r) != 1 || r[0].Tag != d.Tag {
 		t.Fatal(r)
 	}
+}
+func sourceID(nodes []Node, yaml []byte) string {
+	id, err := sourceFingerprint(nodes, bytes.NewReader(yaml))
+	if err != nil {
+		panic(err)
+	}
+	return id
 }
 func TestSourceID(t *testing.T) {
 	a := []Node{candidate(1)}

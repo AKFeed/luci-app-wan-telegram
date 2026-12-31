@@ -72,14 +72,8 @@ func request(n *Node, method, token, chat, text string, budget time.Duration) (i
 		return code, "response"
 	}
 	var b wire.BotResult
-	if json.Unmarshal(out[:k], &b) != nil || !b.OK {
+	if json.Unmarshal(out[:k], &b) != nil {
 		return 0, "uncertain"
 	}
-	if method == "getChat" && (b.Result.Type != "private" || strconv.FormatInt(b.Result.ID, 10) != chat) {
-		return 400, "invalid"
-	}
-	if method == "sendMessage" && b.Result.MessageID == 0 {
-		return 0, "uncertain"
-	}
-	return 200, "ok"
+	return b.Confirm(method, chat)
 }

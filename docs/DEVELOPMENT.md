@@ -41,9 +41,11 @@ Both 24.10 IPKs and 25.12 APKs use static binaries. The ARMv7 and MIPS builds us
 
 Hardware validation covers OpenWrt 24.10 on the AX3000T. The x86_64 APK check uses an isolated root with stub dependencies and no lifecycle scripts. All other targets require on-device validation. The runtime expects mwan3 interface tracking, a single active member in the iptables policy for multi-WAN, and a readable Ethernet carrier and speed for port alerts. The installer requires usign, jsonfilter, sha256sum and flock.
 
+Builds disable inlining only in the Go formatting package to keep the ARM64 executable within the same alignment boundary. CPU-specific package data is compressed once for each program and reused across compatible IPKs. The LuCI packager interns literal translation keys, checks the English catalog and embeds both languages in the view.
+
 ## Dashboard data
 
-The LuCI view uses the existing `wan-telegram status` RPC. The `live` field includes physical link speeds from sysfs and recent events. The active route still comes from mwan3. Each enabled threshold uses its own 60-second monotonic confirmation window for degradation and recovery. No carrier resets the pending observation. The network editor sends a validated JSON string via the save RPC. Only the first channel is monitored in single mode.
+The LuCI view starts with the `wan-telegram status` RPC. Periodic refreshes send the last revision to the read-only `poll` method. An unchanged response lets the client reuse its existing data. The revision covers file identities and timestamps, policy, link states, device names, speeds, active workers and boot time. Older clients can continue requesting full status. The `live` field includes physical link speeds from sysfs and recent events. The active route still comes from mwan3. Each enabled threshold uses its own 60-second monotonic confirmation window for degradation and recovery. No carrier resets the pending observation. The network editor sends a validated JSON string via the save RPC. Only the first channel is monitored in single mode.
 
 [history.go](../src/history.go) keeps events for 24 hours, retaining the newest six during quiet periods and capping the journal at 128 entries in `/var/run/wan-telegram/journal.json` on tmpfs. The monitor, server checks and delivery workers share a separate journal lock. Successful sends include a plain text preview. Changing the bot or chat clears the journal, as does a reboot. The UI tests use synthetic events and server names.
 
@@ -65,7 +67,9 @@ The rating is low if the latest cycle missed a probe, at least 20% of the window
 
 ## Resource use
 
-The minute watchdog launches the scan worker independently so a slow scan cannot block the next link check. The scan lock prevents overlapping workers. After a successful scan, a private, boot-local record tracks file identity, size and nanosecond change and modification times for the configuration, subscription and saved routes. Before the deadline an unchanged set can skip decoding all three files. A manual scan, a due timer, a missing stamp or a changed file takes the full path. LuCI receives no file stamps.
+The minute watchdog checks the scan deadline in the existing sampler before starting an independent worker. A slow scan cannot block the next link check. The worker repeats eligibility checks under its own lock. The scan lock prevents overlapping workers. After a successful scan, a private, boot-local record tracks file identity, size and nanosecond change and modification times for the configuration, subscription and saved routes. Before the deadline an unchanged set can skip decoding all three files. A manual scan, a due timer, a missing stamp or a changed file takes the full path. LuCI receives no file stamps.
+
+A single UCI batch resolves all automatic device names. The cache in `/var/run/wan-telegram/devices.json` is valid only for the same interfaces and network file stamps. Unresolved devices are retried. Carrier, speed, reachability and policy are sampled live. The journal stamp and expiry deadline in the monitor state let an idle tick skip decoding history until the next expiry or a concurrent write.
 
 At most two VPN helpers handle probes during a scan. The helpers exchange newline-delimited JSON over private pipes. Each request opens a fresh tunnel and checks TLS. Only probes can share a process. Each chat check and message uses a single-use process. Older helpers respond once without acknowledging streaming, so the next probe starts another process. Helpers exit when their input closes.
 
@@ -73,7 +77,7 @@ The LuCI view avoids replacing unchanged cards, history and server rows. During 
 
 ## Publish a release
 
-Main pushes and pull requests run the test build. Update [src/VERSION](../src/VERSION) and [docs/RELEASE.md](RELEASE.md) before pushing a matching annotated tag such as `v3.1.0-r1`. The tag workflow verifies the version, signs the manifest and publishes a stable GitHub release. When the installer changes, pin the README commands to the reviewed installer commit and test both paths on a supported device. The one-line installer uses the first 16 characters of reviewed commit `8cd05319346b9f7d9d6c6296add0746ba8f67f2d`.
+Main pushes and pull requests run the test build. Update [src/VERSION](../src/VERSION) and [docs/RELEASE.md](RELEASE.md) before pushing a matching annotated tag such as `v3.1.1-r1`. The tag workflow verifies the version, signs the manifest and publishes a stable GitHub release. When the installer changes, pin the README commands to the reviewed installer commit and test both paths on a supported device. The one-line installer uses the first 16 characters of reviewed commit `8cd05319346b9f7d9d6c6296add0746ba8f67f2d`.
 
 The release job needs a dedicated base64 Ed25519 seed in the repository Actions secret `WAN_TELEGRAM_RELEASE_KEY`. The public key lives in [src/release.pub](../src/release.pub). The raw signature serves existing routers. The same signature with a usign header is used during initial setup. Keep the private key out of Git and restrict who can publish tags. A fork needs its own release key, installer public key and repository URLs. No router credentials are needed to build packages.
 

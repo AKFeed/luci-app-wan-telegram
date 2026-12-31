@@ -164,7 +164,31 @@ def test_polling(page):
             throw Error('missed status update');
         if([...timers.values()].some(t=>t.ms===4000))throw Error('scan timer leaked');
     }""")
+    conditional=harness.replace("if (method==='status') return structuredClone(state);","""
+        if(method==='status') return structuredClone({...state,revision:'initial'});
+        if(method==='poll'){
+            if(window.pollError)throw Error('old backend');
+            if(args[0]===state.revision)return {ok:true,unchanged:true};
+            return structuredClone(state);
+        }""")
+    page.evaluate(conditional,view)
+    page.evaluate("""async()=>{
+        sample.revision='initial';
+        const card=document.querySelector('.wp-stat'), row=document.querySelector('.tg-node');
+        await tick(30000);
+        if(calls.join(',')!=='status,poll'||!row.isConnected||!card.isConnected)throw Error('conditional refresh failed');
+        sample.revision='new';
+        sample.live.primary={speed:100,previous:1000};
+        await tick(30000);
+        if(card.isConnected||!row.isConnected||!document.querySelector('.wp-headline').textContent.includes('100'))throw Error('stale port');
+        await tick(30000);
+        if(calls.join(',')!=='status,poll,poll,poll')throw Error('poll count');
+        window.pollError=true;
+        await tick(30000);
+        if(calls.slice(-2).join(',')!=='poll,status')throw Error('fallback');
+    }""")
     page.close()
+    print('PASS conditional status, invalidation and fallback')
     print('PASS polling, background tabs, node reuse, link and latency changes')
 
 def test_intervals(page):

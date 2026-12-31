@@ -31,6 +31,7 @@ type view struct {
 }
 type monitor struct {
 	locale           alertLocale // rendering only, never persisted in monitor state
+	Journal          journalHint
 	Members          [maxChannels]channelState
 	BackupIndex      int
 	Mode             string
@@ -212,7 +213,7 @@ func (m monitor) store() bool {
 
 // Called by the shell with state.lock held. Keep the existing line-based
 // queue format, including its creation time, during upgrades.
-func sample() bool {
+func sample(watch bool) bool {
 	s := config()
 	if !s.valid() {
 		return true
@@ -220,7 +221,11 @@ func sample() bool {
 	x := s.snapshot()
 	ports := x.ports()
 	if !s.Enabled {
-		recordSample(ports[0], uptime(), x.label(0), nil)
+		var hint journalHint
+		hint.record(ports[0], uptime(), x.label(0), nil)
+		if watch && s.needsWatch() {
+			fmt.Print("watch ")
+		}
 		if s.Startup && bootWaiting() {
 			fmt.Println(loadMonitor(s.Channels).observe(x.links).Active)
 		}
@@ -260,19 +265,23 @@ func sample() bool {
 			return false
 		}
 	}
+	m.Journal.record(ports[0], uptime(), x.label(0), c.events)
 	// Most periodic checks find no change. Avoid marshalling and rereading
 	// the same record on each tick, including while a timer is pending.
-	if (previous.Active == "" || previous != m) && !m.store() {
+	if previous != m && !m.store() {
 		return false
 	}
-	recordSample(ports[0], uptime(), x.label(0), c.events)
+	active := m.observe(l).Active
+	if watch && (active == "wan" || active == "wan2") && s.needsWatch() {
+		fmt.Print("watch ")
+	}
 	if previous.Active == "" {
 		os.Remove(runtimeDir + "last")
 	}
 	if c.wait > 0 || c.speedWait > 0 {
-		fmt.Printf("%s:%d:%d\n", m.observe(l).Active, c.wait, c.speedWait)
+		fmt.Printf("%s:%d:%d\n", active, c.wait, c.speedWait)
 	} else {
-		fmt.Println(m.observe(l).Active)
+		fmt.Println(active)
 	}
 	return true
 }

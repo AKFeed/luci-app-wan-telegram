@@ -7,12 +7,12 @@ cd src
 go mod download
 go mod verify
 go vet -mod=readonly ./...
-go test -mod=readonly ./...
+go test -gcflags=fmt=-l -mod=readonly ./...
 export GOOS=linux GOARM=7,softfloat GOMIPS=softfloat
 for GOARCH in arm64 arm mips mipsle amd64; do
     export GOARCH
-    go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "../build/$GOARCH/wan-tg" .
-    go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "../build/$GOARCH/wan-tg-vless" ./cmd/vpn
+    go build -gcflags=fmt=-l -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "../build/$GOARCH/wan-tg" .
+    go build -gcflags=fmt=-l -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "../build/$GOARCH/wan-tg-vless" ./cmd/vpn
 done
 cd ..
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"

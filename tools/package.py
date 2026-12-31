@@ -54,11 +54,17 @@ def filedata(source,cpu=""):
         js="\n".join(line.strip() for line in script.splitlines() if line.strip())
         assert js.count("'__CSS__'")==1
         english=json.loads((BASE/"luci/i18n/en.json").read_text(encoding="utf-8"))
-        missing=set(re.findall(r"tr\('([^']+)'\)",js))-set(english)
-        if missing:
-            raise ValueError(f"Missing translations: {missing}")
+        # Intern each translated phrase once. The JavaScript in the source
+        # tree keeps its readable Russian keys, even when reused many times.
+        keys=list(dict.fromkeys(re.findall(r"\btr\('([^']+)'\)",js)))
+        missing=set(keys)-set(english)
+        if missing or len(re.findall(r"\btr\(",js))!=len(re.findall(r"\btr\('([^']+)'\)",js)):
+            raise ValueError(f"Unresolved translations: {missing}")
+        indices={key:i for i,key in enumerate(keys)}
+        js=re.sub(r"\btr\('([^']+)'\)",lambda m:f"tr({indices[m.group(1)]})",js)
+        catalog=[[key,english[key]] for key in keys]
         icon=base64.b64encode((BASE/"luci/wan-pulse.png").read_bytes()).decode()
-        js=js.replace("'__EN__'",json.dumps(english,ensure_ascii=False,separators=(",",":")))
+        js=js.replace("'__EN__'",json.dumps(catalog,ensure_ascii=False,separators=(",",":")))
         js=js.replace("__LOGO__","data:image/png;base64,"+icon)
         raw=js.replace("'__CSS__'",json.dumps(css,ensure_ascii=False)).encode()
     return raw
@@ -100,7 +106,7 @@ def apk_package(target, name, arch, data, depends, desc):
         subprocess.run(args,check=True)
         subprocess.run(["apk","verify","--allow-untrusted",str(target)],check=True)
 
-def package(dest,name,contents,cpu="",arch=ARCH,fmt="ipk"):
+def prepare(contents,cpu):
     data={}
     for path,(source,mode) in contents.items():
         raw=filedata(source,cpu)
@@ -111,6 +117,9 @@ def package(dest,name,contents,cpu="",arch=ARCH,fmt="ipk"):
         else:
             assert not re.search(rb'\d{5,16}:[\w-]{25,96}|vless://|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',raw)
         data[path]=(raw,mode)
+    return data
+
+def package(dest,name,data,compressed,arch,fmt):
     size=sum(len(v[0]) for v in data.values())
     depends="libc, busybox, ca-bundle, curl, mwan3, luci-base, rpcd" if name==NAME else "libc, ca-bundle, "+NAME
     desc="WAN Pulse - Telegram startup, outage and WAN failover notifications for mwan3" if name==NAME else "Optional VLESS transport for WAN Pulse notifications"
@@ -118,12 +127,12 @@ def package(dest,name,contents,cpu="",arch=ARCH,fmt="ipk"):
     if fmt=="apk":
         apk_package(target,name,arch,data,depends,desc)
     else:
-        write_ipk(target,name,arch,data,depends,desc,size)
+        write_ipk(target,name,arch,compressed,depends,desc,size)
     payload=target.read_bytes()
     print(target.name,len(payload),size)
     return dict(bytes=len(payload),installed=size,sha256=hashlib.sha256(payload).hexdigest())
 
-def write_ipk(target,name,arch,data,depends,desc,size):
+def write_ipk(target,name,arch,compressed,depends,desc,size):
     control=f"""Package: {name}
 Version: {VER}
 Architecture: {arch}
@@ -138,22 +147,26 @@ Description: {desc}
     if name==NAME:
         for f in ["postinst","postrm"]:
             metadata[f]=(filedata(f),0o755)
-    ipk=tar({"debian-binary":(b"2.0\n",0o644),"control.tar.gz":(tar(metadata),0o644),"data.tar.gz":(tar(data,True),0o644)})
+    ipk=tar({"debian-binary":(b"2.0\n",0o644),"control.tar.gz":(tar(metadata),0o644),"data.tar.gz":(compressed,0o644)})
     target.write_bytes(ipk)
 
 if __name__=="__main__":
     import sys
     out=Path(sys.argv[1]) if len(sys.argv)>1 else BASE/"dist"
     out.mkdir(exist_ok=True,parents=True)
-    targets={}
-    for fmt in (["ipk","apk"] if "--all" in sys.argv else ["ipk"]):
-        packages=targets[fmt]={}
-        for cpu,(_,_,_,arches) in CPUS.items():
-            for arch in arches:
-                local=len(sys.argv)<3
-                if local and arch!=ARCH: continue
-                packages[arch]={name:package(out,name,contents,"" if local else cpu,arch,fmt)
-                                for name,contents in ((NAME,files),(VPN,vpnfiles))}
+    formats=["ipk","apk"] if "--all" in sys.argv else ["ipk"]
+    targets={fmt:{} for fmt in formats}
+    local=len(sys.argv)<3
+    for cpu,(_,_,_,arches) in CPUS.items():
+        enabled=[arch for arch in arches if not local or arch==ARCH]
+        if not enabled: continue
+        for name,contents in ((NAME,files),(VPN,vpnfiles)):
+            data=prepare(contents,"" if local else cpu)
+            # All matching opkg architectures share the same data archive.
+            compressed=tar(data,True)
+            for arch in enabled:
+                for fmt in formats:
+                    targets[fmt].setdefault(arch,{})[name]=package(out,name,data,compressed,arch,fmt)
     # 3.0.0 clients still read the top-level pair. Their 16 KiB limit also
     # applies to the complete, signed multi-platform document.
     manifest=dict(repo="AKFeed/luci-app-wan-telegram",version=VER,arch=ARCH,
