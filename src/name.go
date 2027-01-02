@@ -51,7 +51,7 @@ func withName(label, body string, backup bool) string {
 		body = strings.Replace(body, "\n\n<i>", "\nSent via the standalone VPN without Tachyon.\n\n<i>", 1)
 	}
 	icon, tail, ok := strings.Cut(body, " ")
-	if !ok || (icon != "🟠" && icon != "🟢" && icon != "✅" && icon != "🔴" && icon != "🟡" && icon != "🔵" && icon != "🔄" && icon != "⚡") {
+	if !ok || (icon != "🟠" && icon != "🟢" && icon != "✅" && icon != "🔴" && icon != "🟡" && icon != "🔵" && icon != "🔄" && icon != "⚡" && icon != "🌅") {
 		icon = "📡"
 		tail = body
 	}

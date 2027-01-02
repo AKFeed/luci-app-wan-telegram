@@ -15,6 +15,7 @@ send() (
       0) note "Telegram accepted the event ($result)";;
       2) note "Check the bot or recipient ($result)";;
       3) note 'Telegram requested a delay';;
+      4) : ;; # Folded into the morning digest, no delivery attempt.
       *) note "No delivery confirmation ($result)";;
     esac
     exit "$rc"
@@ -40,6 +41,10 @@ drain() (
         outcome=$(/usr/libexec/wan-tg boot-send)
         [ -z "$outcome" ] || note "Startup notification ($outcome)"
     fi
+    if [ "$digest" = 1 ] && [ -s night.json ] && [ ! -s queue ]; then
+        outcome=$(/usr/libexec/wan-tg night-send)
+        [ -z "$outcome" ] || note "Morning digest ($outcome)"
+    fi
     grep -qx paused "$cfg/bot" && exit 0
     n=0
     while [ "$n" -lt 6 ]; do
@@ -59,6 +64,10 @@ drain() (
         fi
         case "$rc" in
             0) pop_event "$item" || exit 1;;
+            4) # Deferred messages do not consume the six-send budget.
+               pop_event "$item" || exit 1
+               n=$((n-1))
+               continue;;
             2) pop_event "$item"; exit 1;;
             *) exit 1;;
         esac
@@ -117,7 +126,7 @@ uninstall_pulse() (
 
     # Only files created by WAN Pulse. Never recurse into backup or user folders.
     settings='bot routes routes.previous language alert-language auto-update rejected-version boot.json'
-    runtime='queue queue.previous next last monitor.json devices.json journal.json delivery boot.pending scan.json updates.json next-check'
+    runtime='queue queue.previous next last monitor.json night.json devices.json journal.json delivery boot.pending scan.json updates.json next-check'
     locks='upgrade.lock send.lock scan.lock state.lock journal.json.lock delay.lock reserve-delay.lock speed-delay.lock'
     unsafe() {
         tell 'Проверь пути к файлам WAN Pulse. Удаление остановлено.' \
@@ -200,6 +209,10 @@ case "$1" in
         fi
         [ -s "$cfg/bot" ] || exit 0
         current=$(sample "$1") || { note "Unable to update link state"; exit 1; }
+        digest=0
+        case "$current" in
+            "digest "*) digest=1; current=${current#digest };;
+        esac
         watch=0
         case "$current" in
             "watch "*) watch=1; current=${current#watch };;
@@ -223,7 +236,7 @@ case "$1" in
                 schedule_check "${deadlines#*:}" speed-delay.lock
                 ;;
         esac
-        case "$current" in wan|wan2) if [ -s queue ] || [ -s boot.pending ]; then drain; fi;; esac
+        case "$current" in wan|wan2) if [ -s queue ] || [ -s boot.pending ] || [ "$digest" = 1 ]; then drain; fi;; esac
         if [ "$watch" = 1 ]; then
             # A long scan must not make crond skip the next link check.
             # The worker owns scan.lock and never inherits send.lock.

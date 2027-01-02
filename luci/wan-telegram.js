@@ -11,7 +11,7 @@ const pollStatus = rpcCall('poll',['revision']);
 const refreshStatus = d=>d.revision?pollStatus(d.revision).catch(()=>getStatus()):getStatus();
 const clearHistory = rpcCall('clear_history');
 const trimHistory = rpcCall('trim_history');
-const saveSettings = rpcCall('save',['enabled','backup','token','chat','label','channels','startup','delay','reserve_delay','direct','scan_hours','network','summary']);
+const saveSettings = rpcCall('save',['enabled','backup','token','chat','label','channels','startup','delay','reserve_delay','direct','scan_hours','network','summary','night']);
 const scanPool = rpcCall('rescan'), checkVPN = rpcCall('check'), sendTest = rpcCall('test');
 const catalog='__EN__';
 const setLanguage=rpcCall('language',['lang']);
@@ -98,6 +98,7 @@ return view.extend({
         const intervals=presets();
         if (!data.ok) return E('p',{},[tr('Не удалось получить настройки Telegram. '),E('button',{'class':'btn',type:'button',click:()=>location.reload()},tr('Повторить'))]);
         const root=box('tg-root'); root.id='tgwan';
+        const night=E('input',{type:'checkbox',id:'tg-night'});
         const summarySwitch=E('input',{type:'checkbox',id:'tg-summary'});
         const enabled=E('input',{type:'checkbox'}), startup=E('input',{type:'checkbox'}), backup=E('input',{type:'checkbox'});
         const channels=E('select',{id:'tg-mode'},[
@@ -287,7 +288,8 @@ return view.extend({
                     setting(startup,tr('Запуск роутера'),tr('Штатная перезагрузка, внезапное отключение или сбой ядра.')),
                     box('setting mode',[box('caption',[E('label',{'for':'tg-alert-language'},tr('Язык уведомлений в Telegram')),note(tr('Сохраняется сразу. Язык интерфейса останется прежним.'))]),alerts])]),
                 box('delay',[title('clock',tr('Каналы и задержки')),
-                    box('setting mode',[box('caption',[E('label',{'for':'tg-mode'},tr('Каналы интернета')),modeHint]),channels]),sw.node,loss.node])])
+                    box('setting mode',[box('caption',[E('label',{'for':'tg-mode'},tr('Каналы интернета')),modeHint]),channels]),sw.node,loss.node,
+                    setting(night,tr('Ночной режим · 23:00–08:00 МСК'),tr('Ночью сообщать только о полной потере интернета, внезапной перезагрузке или сбое ядра. Остальные уведомления собрать в одну сводку к 08:00.'))])])
         ],!!data.configured);
         const net=networkEditor(()=>{message('');controls();});
         const toServers=action(tr('Открыть список серверов'),'wp-link',()=>show(1),'list');
@@ -416,13 +418,13 @@ return view.extend({
         }
         function changed() {
             return net.changed() || scanHours.value!==(data.scan_hours??'3') || sw.value!==(data.delay||'300') || loss.value!==(data.reserve_delay||'300') || channels.value!==data.channels || enabled.checked!==data.enabled ||
-                summarySwitch.checked!==!!data.summary || startup.checked!==!!data.startup || !vpn.checked!==!!data.direct || (vpn.checked && backup.checked!==data.backup) || label.value.trim()!==(data.label||'') ||
+                night.checked!==!!data.night || summarySwitch.checked!==!!data.summary || startup.checked!==!!data.startup || !vpn.checked!==!!data.direct || (vpn.checked && backup.checked!==data.backup) || label.value.trim()!==(data.label||'') ||
                 !!(token.value.trim()||chat.value.trim());
         }
         function controls() {
             dirty=changed();
             const lock=!!busy||!!data.updates?.busy, off=!enabled.checked||channels.value==='single';
-            for(const input of [enabled,summarySwitch,startup,vpn,backup,channels,label,token,chat]) input.disabled=lock;
+            for(const input of [enabled,summarySwitch,night,startup,vpn,backup,channels,label,token,chat]) input.disabled=lock;
             net.controls(lock,channels.value,enabled.checked);
             firstChoice.querySelectorAll('button').forEach(button=>button.disabled=lock||dirty);
             firstChoice.hidden=!!data.language||dirty;
@@ -466,7 +468,7 @@ return view.extend({
         }
         function fill(d) {
             data=d;
-            summarySwitch.checked=!!d.summary; enabled.checked=d.enabled; startup.checked=!!d.startup; vpn.checked=!d.direct; backup.checked=!!d.vpn_installed&&(d.direct||!!d.backup);
+            night.checked=!!d.night; summarySwitch.checked=!!d.summary; enabled.checked=d.enabled; startup.checked=!!d.startup; vpn.checked=!d.direct; backup.checked=!!d.vpn_installed&&(d.direct||!!d.backup);
             showAlerts(d.alert_language||'ru');
             maintenance(d);
             updatePool(d.pool);
@@ -531,7 +533,7 @@ return view.extend({
             let accepted=false;
             try {
                 const r=await (op==='refresh'?getStatus():op==='clear'?(keepRecent?trimHistory():clearHistory()):op==='rescan'?scanPool():op==='check'?checkVPN():op==='test'?sendTest():
-                    saveSettings(enabled.checked,vpn.checked&&backup.checked,token.value.trim(),chat.value.trim(),label.value.trim(),channels.value,startup.checked,sw.value,loss.value,!vpn.checked,scanHours.value,net.value(),summarySwitch.checked));
+                    saveSettings(enabled.checked,vpn.checked&&backup.checked,token.value.trim(),chat.value.trim(),label.value.trim(),channels.value,startup.checked,sw.value,loss.value,!vpn.checked,scanHours.value,net.value(),summarySwitch.checked,night.checked));
                 if(!r.ok) {
                     if(op==='save'&&['name','invalid','chat'].includes(r.error)){openFold(botFold);}
                     message(op==='clear'?tr('Не удалось очистить историю событий. Попробуй ещё раз.'):explain(r),'bad');return;
@@ -549,7 +551,7 @@ return view.extend({
                 message(accepted?tr('Действие выполнено. Обнови страницу, чтобы увидеть актуальный статус.'):tr('Роутер не ответил. Обнови страницу для проверки.'),'bad');
             } finally {busy='';controls();}
         }
-        for(const input of [enabled,vpn,backup,startup,summarySwitch,channels,scanHours,...timers]) input.addEventListener('change',()=>{
+        for(const input of [enabled,vpn,backup,startup,summarySwitch,night,channels,scanHours,...timers]) input.addEventListener('change',()=>{
             message('');controls();
         });
         for(const input of [label,token,chat]) input.addEventListener('input',()=>{

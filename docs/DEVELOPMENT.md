@@ -39,7 +39,7 @@ sh tests/test_uninstall.sh
 
 Both 24.10 IPKs and 25.12 APKs use static binaries. The ARMv7 and MIPS builds use software floating point. The installer and updater select only the exact package manager architecture. The signed manifest retains the original top-level IPK pair for existing AX3000T installations. Keep the full document under 16 KiB.
 
-Hardware validation covers OpenWrt 24.10 on the AX3000T. On an AX3000T running the 24.10.6 kernel we also exercised an isolated OpenWrt 25.12.7 armsr/armv8 root with apk-tools 3.0.5 and real package dependencies including mwan3 2.12.0-r3. The tmpfs lab allows local files with the test-only --force-non-repository option. Service restarts and dependency scripts are disabled in this lab. The test covers signed 3.1.1 package input, 3.2.0 candidate packages, status, journal migration, a deliberately missing VPN binary, automatic rollback, reinstallation and removal. Boot, physical networking and real kernel modules on 25.12 remain untested. Read /etc/apk/arch before falling back to apk --print-arch because aarch64 and aarch64_generic differ here.
+Hardware validation covers OpenWrt 24.10 on the AX3000T. On an AX3000T running the 24.10.6 kernel we also exercised an isolated OpenWrt 25.12.7 armsr/armv8 root with apk-tools 3.0.5 and real package dependencies including mwan3 2.12.0-r3. The tmpfs lab allows local files with the test-only --force-non-repository option. Service restarts and dependency scripts are disabled in this lab. The test covers signed 3.2.0 package input, 3.3.0 candidate packages, status, journal migration, a deliberately missing VPN binary, automatic rollback, reinstallation and removal. Boot, physical networking and real kernel modules on 25.12 remain untested. Read /etc/apk/arch before falling back to apk --print-arch because aarch64 and aarch64_generic differ here.
 
 The x86_64 APK check uses an isolated root with stub dependencies and no lifecycle scripts. All other targets require on-device validation. The runtime expects mwan3 interface tracking, a single active member in the iptables policy for multi-WAN, and a readable Ethernet carrier and speed for port alerts. The installer requires usign, jsonfilter, sha256sum and flock.
 
@@ -52,6 +52,12 @@ The LuCI view starts with the `wan-telegram status` RPC. Periodic refreshes send
 [history.go](../src/history.go) keeps events for 24 hours, retaining the newest six during quiet periods and capping the journal at 128 entries in `/var/run/wan-telegram/journal.json` on tmpfs. The monitor, server checks and delivery workers share a separate journal lock. Successful sends include a plain text preview. Changing the bot or chat clears the journal, as does a reboot. The UI tests use synthetic events and server names.
 
 Two RPC methods require write access. `trim_history` keeps the newest six entries and `clear_history` removes them all. Separate methods prevent an older backend from treating a partial cleanup as a request to delete everything. Both use the journal lock and preserve the WAN port baseline. The view requests fresh status after confirmation. The delivery receipt, pending notifications and monitor timers live outside the journal.
+
+## Quiet hours
+
+The optional `night` setting uses Moscow time. From 23:00 up to 08:00, [night.go](../src/night.go) counts eligible routine alerts in `/var/run/wan-telegram/night.json`. The digest is separate from the delivery queue so it cannot block outage reports. Startup alerts also respect the independent startup switch. Manual tests bypass quiet hours.
+
+The existing minute check wakes the sender for a due digest. A temporary delivery failure retains the counters for a retry. The counters reset on reboot, when the destination changes, or when quiet hours are disabled.
 
 ## Server stability
 
@@ -79,7 +85,7 @@ The LuCI view avoids replacing unchanged cards, history and server rows. During 
 
 ## Publish a release
 
-Main pushes and pull requests run the test build. Update [src/VERSION](../src/VERSION) and [docs/RELEASE.md](RELEASE.md) before pushing a matching annotated tag such as `v3.1.1-r1`. The tag workflow verifies the version, signs the manifest and publishes a stable GitHub release. When the installer changes, pin the README commands to the reviewed installer commit and test both paths on a supported device. The one-line installer uses the first 16 characters of reviewed commit `8cd05319346b9f7d9d6c6296add0746ba8f67f2d`.
+Main pushes and pull requests run the test build. Update [src/VERSION](../src/VERSION) and [docs/RELEASE.md](RELEASE.md) before pushing a matching annotated tag such as `v3.3.0-r1`. The tag workflow verifies the version, signs the manifest and publishes a stable GitHub release. Pin the installer commands in all three README files to the release tag. Check that the installer from the tag matches the release asset.
 
 The release job needs a dedicated base64 Ed25519 seed in the repository Actions secret `WAN_TELEGRAM_RELEASE_KEY`. The public key lives in [src/release.pub](../src/release.pub). The raw signature serves existing routers. The same signature with a usign header is used during initial setup. Keep the private key out of Git and restrict who can publish tags. A fork needs its own release key, installer public key and repository URLs. No router credentials are needed to build packages.
 

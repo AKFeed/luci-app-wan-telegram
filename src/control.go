@@ -16,7 +16,7 @@ import (
 const botFile = configDir + "bot"
 const routeFile = configDir + "routes"
 const liveConfig = "/etc/tachyon-core/config.json"
-const methods = `{"status":{},"poll":{"revision":""},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":"","summary":true},"rescan":{},"check":{},"test":{}}`
+const methods = `{"status":{},"poll":{"revision":""},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":"","summary":true,"night":true},"rescan":{},"check":{},"test":{}}`
 
 type obj = map[string]any
 type Settings struct {
@@ -28,6 +28,7 @@ type Settings struct {
 	Enabled, Backup, Direct bool
 	Startup                 bool
 	Summary                 bool
+	Night                   bool
 	Delay, ReserveDelay     int64
 	ScanHours               int64
 }
@@ -76,6 +77,8 @@ func config() Settings {
 		switch lines[i] {
 		case "summary":
 			s.Summary = true
+		case "night":
+			s.Night = true
 		case "startup":
 			s.Startup = true
 		case "channels=single", "channels=dual":
@@ -134,6 +137,9 @@ func (s Settings) save() bool {
 	}
 	if s.Summary {
 		txt += "summary\n"
+	}
+	if s.Night {
+		txt += "night\n"
 	}
 	if s.Startup {
 		txt += "startup\n"
@@ -213,7 +219,7 @@ func fullStatus(s Settings, x snapshot, ports []port, scanning, upgrading bool) 
 		pool = publicPool(set, s.ScanHours, scanning)
 		count = len(set.Outbounds)
 	}
-	return obj{"summary": s.Summary, "network": s.Network, "live": liveStatus(x, v, ports), "alert_language": s.Alerts, "language": uiLanguage(), "updates": currentUpdate(upgrading), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
+	return obj{"night": s.Night, "summary": s.Summary, "network": s.Network, "live": liveStatus(x, v, ports), "alert_language": s.Alerts, "language": uiLanguage(), "updates": currentUpdate(upgrading), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
 }
 func record(code int, route string, test bool, label, body string) {
 	logEvent(deliveryEntry(code, route, test, label, body))
@@ -221,7 +227,10 @@ func record(code int, route string, test bool, label, body string) {
 	atomic(runtimeDir+"delivery", b)
 }
 func lock(name string) *os.File {
-	f, e := os.OpenFile(runtimeDir+name+".lock", os.O_CREATE|os.O_WRONLY, 0600)
+	return lockFile(runtimeDir + name + ".lock")
+}
+func lockFile(path string) *os.File {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
 	if e != nil {
 		return nil
 	}
@@ -298,6 +307,7 @@ func rpc(action string) obj {
 			Network                 *string
 			Startup                 *bool
 			Summary                 *bool
+			Night                   *bool
 			Delay                   *string
 			ReserveDelay            *string `json:"reserve_delay"`
 			ScanHours               *string `json:"scan_hours"`
@@ -307,6 +317,9 @@ func rpc(action string) obj {
 			return obj{"error": "invalid"}
 		}
 		next := s
+		if input.Night != nil {
+			next.Night = *input.Night
+		}
 		if input.Summary != nil {
 			next.Summary = *input.Summary
 		}
@@ -412,6 +425,15 @@ func rpc(action string) obj {
 		if moved {
 			os.Remove(held)
 		}
+		if changed || !next.Night || !next.Enabled && !next.Startup {
+			os.Remove(nightFile)
+		} else if s.Enabled && !next.Enabled || s.Startup && !next.Startup {
+			d := loadNight(nightFile)
+			d.filter(next)
+			if d.Counts == (nightCounts{}) || !saveJSON(nightFile, d) {
+				os.Remove(nightFile)
+			}
+		}
 		if changed || !next.Startup || s.Startup != next.Startup {
 			os.Remove(bootPending)
 		}
@@ -477,6 +499,16 @@ func dispatch() {
 		if s.Startup && s.valid() && !bootHook(os.Args[1]) {
 			os.Exit(1)
 		}
+	case "night-send":
+		s := config()
+		code, route := dispatchNight(nightFile, s, time.Now(), func(s Settings, method, body string, backup bool) (int, string) {
+			code, route := deliver(s, method, body, backup)
+			record(code, route, false, s.Label, body)
+			return code, route
+		})
+		if route != "" {
+			fmt.Println(code, route)
+		}
 	case "boot-send":
 		code, route := sendBoot(config(), deliver)
 		if code != 0 || route != "" {
@@ -512,6 +544,12 @@ func dispatch() {
 		text, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
 		if err != nil || len(text) == 0 {
 			os.Exit(1)
+		}
+		if due := s.deferRetry(string(text), time.Now()); due != 0 {
+			if !holdNight(runtimeDir, s, due, earlierAlerts) {
+				os.Exit(1)
+			}
+			os.Exit(4)
 		}
 		code, route := deliver(s, "sendMessage", string(text), os.Args[1] == "retry" && s.Backup)
 		record(code, route, false, s.Label, string(text))

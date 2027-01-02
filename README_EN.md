@@ -55,7 +55,7 @@ The installer selects a package by the exact architecture reported by the packag
 Log in to the router as `root` and run this command.
 
 ```sh
-wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.2.0-r1/install.sh) && sh -c "$wp"
+wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.3.0-r1/install.sh) && sh -c "$wp"
 ```
 
 1. Choose English or Russian for LuCI and Telegram separately.
@@ -80,7 +80,7 @@ For OpenWrt 24.10, download the IPKs matching your architecture from the [latest
 Keep the following commands in the same SSH session. Start with a dry run.
 
 ```sh
-f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.2.0-r1/install.sh && sh "$f" --lang en --check
+f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.3.0-r1/install.sh && sh "$f" --lang en --check
 ```
 
 After a successful check, choose the options for this router. For example, to install both packages with an English interface and Russian messages, run
@@ -149,6 +149,10 @@ LAN2 supplies internet access. The add-on provides another route to Telegram if 
 If WAN had recovered at 18:03, the bot would have skipped both alerts. During a total outage, the router waits until a connection returns to send the report. **Rebooting clears the queue.** Times in messages use Moscow time.
 
 Enable **Brief outage summary** in **Settings → Notifications** for one message when three or more interruptions end before the configured delay. A 30-minute window starts on the first brief recovery. The next check after it closes reports counts and cumulative duration per link. Full outages and sustained failures keep separate alerts. Summaries are off by default.
+
+Enable **Settings → Notifications → Quiet hours** to limit overnight alerts. This option is off by default. From **23:00 to 08:00 Moscow time**, the bot reports a total internet outage once connectivity returns. If **Router startup** is enabled, unexpected restarts and kernel panics also trigger overnight alerts.
+
+At the first connected check from 08:00, the bot sends one digest of other alerts that met your notification rules and delays. A quiet night produces no message. You can still send a manual test from LuCI at any time. The counters live in RAM and reset on reboot, when you change the bot or chat, or when you turn off quiet hours.
 
 When a link fails, WAN Pulse records available evidence about Ethernet carrier, port speed, interface and PPPoE state, gateway ping, router DNS and the local Tachyon proxy. A gateway can ignore pings and the router resolver can already use the backup. These observations help investigate an outage without assigning blame.
 

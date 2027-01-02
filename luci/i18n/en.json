@@ -299,6 +299,8 @@
   "Проверка отложена. Роутер повторит её после завершения других задач и стабилизации связи.": "Check postponed until other tasks finish and the connection stabilizes.",
   "Краткие сбои связи": "Brief interruptions",
   "За 30 минут · ": "Over 30 minutes · ",
+  "Ночной режим · 23:00–08:00 МСК": "Quiet hours · 23:00–08:00 MSK",
+  "Ночью сообщать только о полной потере интернета, внезапной перезагрузке или сбое ядра. Остальные уведомления собрать в одну сводку к 08:00.": "Only report total internet outages, unexpected restarts and kernel panics overnight. Combine other alerts in one digest at 08:00.",
   "Сводка коротких сбоев": "Brief outage summary",
   "Одно сообщение, если за 30 минут было хотя бы 3 сбоя короче заданной задержки.": "One message if at least 3 interruptions within 30 minutes ended before the alert delay.",
   "Не удалось подготовить подписанные пакеты для отката. Обновление отменено.": "Signed rollback packages unavailable. Update canceled.",

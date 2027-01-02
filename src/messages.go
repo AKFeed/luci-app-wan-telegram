@@ -74,13 +74,17 @@ func (l alertLocale) reserveBack(wall time.Time, seconds int64) string {
 		l.text("LAN2 был недоступен ", "LAN2 was offline for ") + "<b>" + l.duration(seconds) + "</b>." +
 		l.text("\nОсновной WAN работает.\n", "\nPrimary WAN is online.\n") + l.footer(wall, false)
 }
+func (l alertLocale) outageHeader() string {
+	return "🔴 <b>" + l.text("Интернет был недоступен", "Internet outage") + "</b>"
+}
+
 func (l alertLocale) restored(wall time.Time, seconds int64, v view, before string, backupRun int64) string {
 	start := wall.Add(-time.Duration(seconds) * time.Second)
 	channel := l.text("основной канал (WAN)", "primary WAN")
 	if v.Active == "wan2" {
 		channel = l.text("резервный канал (LAN2)", "backup link (LAN2)")
 	}
-	body := "🔴 <b>" + l.text("Интернет был недоступен", "Internet outage") + "</b>\n\n" +
+	body := l.outageHeader() + "\n\n" +
 		l.text("Начало · ", "Started · ") + l.stamp(start) + "\n" +
 		l.text("Связь вернулась · ", "Restored · ") + l.stamp(wall) + "\n" +
 		l.text("Без интернета · ", "Downtime · ") + "<b>" + l.duration(seconds) + "</b>"

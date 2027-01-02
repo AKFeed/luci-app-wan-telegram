@@ -1,15 +1,19 @@
-## WAN Pulse 3.2.0
+## WAN Pulse 3.3.0
 
-- Роутер запоминает состояние канала в начале обрыва. В журнале и уведомлении видно, что удалось проверить.
-- Включи **Сводку коротких сбоев** в настройках уведомлений, чтобы получать один отчёт за 30 минут при трёх и более кратких сбоях.
-- Проверка серверов уступает приоритет отправке уведомлений и ждёт стабилизации соединения. Успешные проверки больше не занимают место в истории. Время последней проверки осталось на вкладке **Серверы**.
-- Перед обновлением WAN Pulse сохраняет проверенные пакеты для отката. При ошибке установки или проверки запуска он пытается вернуть предыдущую версию. Для перехода с 3.1 с этой защитой используй новый установщик через SSH.
-- Исправлено определение архитектуры APK. Установка и откат проверены на OpenWrt 24.10.6 с IPK и в изолированной среде 25.12.7 ARM64 с APK. Поддержка APK пока экспериментальная.
+### Ночной режим
+
+Включи **Настройки → Уведомления → Ночной режим**, если хочешь получать ночью только срочные сообщения. После обновления режим по умолчанию выключен.
+
+- С **23:00 до 08:00 МСК** бот сообщит о полной потере интернета, как только связь вернётся. Если включён **Запуск роутера**, ночью также придут уведомления о внезапной перезагрузке и сбое ядра.
+- В 08:00 при первой проверке с доступом в интернет бот пришлёт одну сводку остальных уведомлений. После спокойной ночи сообщения не будет. Счётчики хранятся в оперативной памяти и сбрасываются при перезагрузке.
+- В диагностике у каждой проверки теперь своя строка. В сводке коротких сбоев у каждого канала отдельный блок с количеством сбоев и их общей длительностью.
 
 ## English
 
-- View link diagnostics captured when connectivity failed.
-- Turn on **Brief outage summary** for one report after three or more brief interruptions during a 30-minute window.
-- Server checks yield to delivery and wait for the connection to stabilize. Successful checks now appear only on the **Servers** tab.
-- The updater stages signed packages for automatic recovery after a failed upgrade or local health check. Use the new SSH installer for this protection when upgrading from 3.1.
-- Fixed APK architecture detection. Tested IPK installation and recovery on 24.10.6 and APK transactions in an isolated 25.12.7 ARM64 userland. APK support remains experimental.
+### Quiet hours
+
+Enable **Settings → Notifications → Quiet hours** to limit overnight alerts. This option is off by default.
+
+- From **23:00 to 08:00 Moscow time** the bot reports a total internet outage as soon as connectivity returns. If **Router startup** is enabled, unexpected restarts and kernel panics also trigger overnight alerts.
+- At the first connected check from 08:00, the bot sends one digest of other alerts. A quiet night produces no message. The counters live in RAM and reset on reboot.
+- Telegram diagnostics now show one finding per line. Brief interruption reports group counts and total duration by link.

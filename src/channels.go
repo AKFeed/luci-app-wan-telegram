@@ -19,6 +19,8 @@ type channelState struct {
 	LastSpeed int    `json:",omitempty"`
 }
 type changes struct {
+	morning         int64
+	night           nightCounts
 	bodies          []string
 	related         []linkMessage
 	events          []entry
@@ -78,9 +80,11 @@ func (d *channelState) speed(c *changes, p channel, link port, l alertLocale, ms
 		earlier(&c.speedWait, left)
 		return
 	}
+	kind := speedReduced
 	title := l.text("Скорость порта снизилась", "Link speed dropped")
 	from := p.Expected
 	if !low {
+		kind = speedNormal
 		title = l.text("Скорость порта восстановлена", "Link speed restored")
 		from = d.Slow
 	}
@@ -89,6 +93,10 @@ func (d *channelState) speed(c *changes, p channel, link port, l alertLocale, ms
 	if low {
 		icon = "🟡"
 		d.Slow = link.Speed
+	}
+	if c.bundle(kind, 1) {
+		d.Pending = 0
+		return
 	}
 	body := icon + " <b>" + title + "</b>\n" + html.EscapeString(p.Label) + " · <code>" + l.rate(from) + " → " + l.rate(link.Speed) + "</code>"
 	c.notify(body + "\n" + l.footer(wall.Add(-time.Duration(ms-d.Pending)*time.Millisecond), true))
@@ -117,7 +125,7 @@ func (m *monitor) standbys(c *changes, x snapshot, ms int64, wall time.Time, s S
 			d.LostMS = 0
 			d.Reported = false
 		} else if state == "online" {
-			if d.Reported {
+			if d.Reported && !c.bundle(standbyRestored, 1) {
 				c.notifyLink(x.render(s.Alerts.reserveBack(wall, elapsed(ms, d.LostMS)/1000), i), i)
 			}
 			d.LostMS = 0
@@ -131,7 +139,9 @@ func (m *monitor) standbys(c *changes, x snapshot, ms int64, wall time.Time, s S
 				if left := s.ReserveDelay*1000 - passed; left > 0 {
 					earlier(&c.wait, left)
 				} else {
-					c.notifyLink(x.render(s.Alerts.reserveLoss(wall, passed), i), i)
+					if !c.bundle(standbyLost, 1) {
+						c.notifyLink(x.render(s.Alerts.reserveLoss(wall, passed), i), i)
+					}
 					d.Reported = true
 				}
 			}
@@ -141,7 +151,7 @@ func (m *monitor) standbys(c *changes, x snapshot, ms int64, wall time.Time, s S
 }
 
 func (m *monitor) collect(x snapshot, ports []port, ms int64, wall time.Time, s Settings) changes {
-	var c changes
+	c := changes{morning: s.morning(wall)}
 	m.locale = s.Alerts
 	prev := *m
 	v := m.observe(x.links)
@@ -166,7 +176,7 @@ func (m *monitor) collect(x snapshot, ports []port, ms int64, wall time.Time, s 
 			m.standbys(&c, x, ms, wall, s, prev)
 			if v.Active == "wan2" && prev.Active == "wan2" && prev.BackupIndex > 0 && prev.BackupIndex != x.Selected {
 				e = entry{Kind: "backup-switch"}
-				if prev.PendingMS == 0 {
+				if prev.PendingMS == 0 && !c.bundle(changeBackup, 1) {
 					from, to := html.EscapeString(x.label(prev.BackupIndex)), html.EscapeString(x.label(x.Selected))
 					c.notify("🟠 <b>" + s.Alerts.text("Смена резервного канала", "Backup link changed") + "</b>\n<code>" + from + " → " + to + "</code>" + s.Alerts.footer(wall, false))
 				}
@@ -179,7 +189,21 @@ func (m *monitor) collect(x snapshot, ports []port, ms int64, wall time.Time, s 
 		} else if v.Active == "wan" && (prev.Active == "wan" || prev.PendingMS != 0) {
 			affected = 1
 		}
-		c.notifyLink(x.render(body, m.BackupIndex), affected)
+		// Restoration after total loss always goes straight to the queue.
+		if body != "" && prev.Active != "offline" && c.morning != 0 {
+			switch {
+			case v.Active == "wan2":
+				c.bundle(toBackup, 1)
+			case prev.Active == "wan2" && prev.PendingMS == 0:
+				c.bundle(toPrimary, 1)
+			case v.Reserve == "offline":
+				c.bundle(standbyLost, 1)
+			default:
+				c.bundle(standbyRestored, 1)
+			}
+		} else {
+			c.notifyLink(x.render(body, m.BackupIndex), affected)
+		}
 		if e.Kind != "" {
 			e.Label = x.label(x.activeIndex(v))
 			if strings.HasPrefix(e.Kind, "reserve-") {

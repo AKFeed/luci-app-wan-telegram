@@ -223,13 +223,20 @@ func sample(watch bool) bool {
 	}
 	x := s.snapshot()
 	ports := x.ports()
+	wall := time.Now()
+	// Wake the sender for a due digest even if no link changed. Avoid a
+	// separate timer or a new process on every quiet minute.
+	digest := s.Night && s.morning(wall) == 0 && stamp(nightFile).Size > 0
+	if digest {
+		fmt.Print("digest ")
+	}
 	if !s.Enabled {
 		var hint journalHint
 		hint.record(ports[0], uptime(), x.label(0), nil)
 		if watch && s.needsWatch() {
 			fmt.Print("watch ")
 		}
-		if s.Startup && bootWaiting() {
+		if digest || s.Startup && bootWaiting() {
 			fmt.Println(loadMonitor(s.Channels).observe(x.links).Active)
 		}
 		return true
@@ -237,7 +244,6 @@ func sample(watch bool) bool {
 	m := loadMonitor(s.Channels)
 	m.locale = s.Alerts
 	previous := m
-	wall := time.Now()
 	nowMS := monotonicMS()
 	now := nowMS / 1000
 	l := x.links
@@ -255,6 +261,10 @@ func sample(watch bool) bool {
 	}
 	c := m.collect(x, ports, nowMS, wall, s)
 	m.inspect(&c, previous, x, ports, s)
+	// A failed counter write must never block a simultaneous outage report.
+	if !addNight(nightFile, s, c.morning, c.night) {
+		fmt.Fprintln(os.Stderr, "Unable to update night counters")
+	}
 	if previous.Active != "" && (m.Active != previous.Active || m.BackupIndex != previous.BackupIndex) {
 		m.QuietUntil = now + 60
 	}

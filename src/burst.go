@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"html"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,7 @@ func (b burst) count() int {
 	}
 	return n
 }
+
 func (l alertLocale) interruptions(n int) string {
 	word := "сбоев"
 	if l == "en" {
@@ -50,15 +52,46 @@ func (l alertLocale) interruptions(n int) string {
 	return fmt.Sprint(n) + " " + word
 }
 
+func (l alertLocale) burstPeriod(end time.Time) string {
+	end = end.In(moscow)
+	start := end.Add(-time.Duration(burstWindowMS) * time.Millisecond)
+	date := l.text("02.01", "02 Jan")
+	zone := l.text(" МСК", " MSK")
+	if start.Day() != end.Day() {
+		return start.Format(date+" 15:04") + " – " + end.Format(date+" 15:04") + zone
+	}
+	return start.Format(date+" · 15:04") + "–" + end.Format("15:04") + zone
+}
+
 func (b burst) report(x snapshot, l alertLocale, wall time.Time) string {
-	body := "🟡 <b>" + l.text("Краткие сбои связи", "Brief interruptions") + "</b>\n" +
-		l.text("За 30 минут · ", "Over 30 minutes · ") + fmt.Sprint(b.count())
-	for i, p := range x.Ports {
-		if b.Count[i] > 0 {
-			body += "\n" + html.EscapeString(p.Label) + " · " + l.interruptions(b.Count[i]) + " · " + l.duration(b.Duration[i]/1000)
+	var body strings.Builder
+	body.WriteString("🟡 <b>" + l.text("Краткие сбои связи", "Brief interruptions") + "</b>")
+	total := b.count()
+	period := l.text(" за 30 минут", " in 30 minutes")
+	// With one affected link its count is already the total.
+	for _, n := range b.Count {
+		if n > 0 && n < total {
+			body.WriteString("\n<b>" + l.interruptions(total) + "</b>" + period)
+			break
 		}
 	}
-	return body + "\n" + l.footer(wall, false)
+	for i, p := range x.Ports {
+		n := b.Count[i]
+		if n == 0 {
+			continue
+		}
+		body.WriteString("\n\n<b>" + html.EscapeString(p.Label) + "</b> · " + l.interruptions(n))
+		if n == total {
+			body.WriteString(period)
+		}
+		label := l.text("Простой резерва", "Backup downtime")
+		if i == 0 {
+			label = l.text("На резерве", "Time on backup")
+		}
+		body.WriteString("\n" + label + " — <b>" + l.duration(b.Duration[i]/1000) + "</b>")
+	}
+	body.WriteString("\n\n<i>" + l.burstPeriod(wall) + "</i>")
+	return body.String()
 }
 
 // Count only silent recoveries, never full outages or confirmed alerts.
@@ -72,7 +105,9 @@ func (m *monitor) summarize(c *changes, prev monitor, x snapshot, ms int64, wall
 	if b.Start > 0 && elapsed(ms, b.Start) >= burstWindowMS {
 		if b.count() >= 3 {
 			end := wall.Add(-time.Duration(ms-b.Start-burstWindowMS) * time.Millisecond)
-			c.notify(b.report(x, s.Alerts, end))
+			if !c.bundle(briefOutages, b.count()) {
+				c.notify(b.report(x, s.Alerts, end))
+			}
 			c.events = append(c.events, entry{Kind: "summary", From: b.count()})
 		}
 		*b = burst{}

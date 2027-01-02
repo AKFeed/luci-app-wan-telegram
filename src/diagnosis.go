@@ -41,7 +41,8 @@ func (d lineStatus) gateway() string {
 	}
 	return ""
 }
-func (l alertLocale) explain(codes string) string {
+
+func (l alertLocale) findings(codes string) []string {
 	var parts []string
 	for _, code := range strings.Fields(codes) {
 		var text string
@@ -69,7 +70,12 @@ func (l alertLocale) explain(codes string) string {
 			parts = append(parts, text)
 		}
 	}
-	return strings.Join(parts, " · ")
+	return parts
+}
+
+// Keep the event list compact. Telegram gets one bullet per observation.
+func (l alertLocale) explain(codes string) string {
+	return strings.Join(l.findings(codes), " · ")
 }
 
 func probeCommand(ctx context.Context, cmd string, args ...string) string {
@@ -202,9 +208,9 @@ func (m *monitor) inspect(c *changes, prev monitor, x snapshot, ports []port, s 
 		if i < 0 || i >= len(x.Ports) {
 			continue
 		}
-		info := s.Alerts.explain(m.Findings[i])
-		if info != "" {
-			c.bodies[msg.position] += fmt.Sprintf("\n\n🔎 <b>%s</b>\n%s", s.Alerts.text("В начале сбоя", "At the start of the outage"), info)
+		info := s.Alerts.findings(m.Findings[i])
+		if len(info) > 0 {
+			c.bodies[msg.position] += fmt.Sprintf("\n\n🔎 <b>%s</b>\n• %s", s.Alerts.text("В начале сбоя", "At the start of the outage"), strings.Join(info, "\n• "))
 		}
 	}
 	for i := range x.Ports {

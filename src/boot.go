@@ -127,11 +127,11 @@ func bootWaiting() bool {
 	return e == nil && f.Size() > 0
 }
 
-type bootTransport func(Settings, string, string, bool) (int, string)
+type notificationTransport func(Settings, string, string, bool) (int, string)
 
 // send.lock serializes the boot slot with tests, settings and the WAN queue.
 // A temporary delivery failure is retried by the next hotplug or cron event.
-func sendBoot(s Settings, transport bootTransport) (int, string) {
+func sendBoot(s Settings, transport notificationTransport) (int, string) {
 	if !s.Startup || !s.valid() {
 		return 0, ""
 	}
@@ -149,14 +149,24 @@ func sendBoot(s Settings, transport bootTransport) (int, string) {
 	}
 	return code, route
 }
-func dispatchBoot(path string, s Settings, id, active string, wall time.Time, up int64, synced bool, send bootTransport) (int, string) {
+func dispatchBoot(path string, s Settings, id, active string, wall time.Time, up int64, synced bool, send notificationTransport) (int, string) {
 	var n bootNotice
 	raw, e := os.ReadFile(path)
 	if !s.Startup || !s.valid() || e != nil || json.Unmarshal(raw, &n) != nil || id == "" || n.ID != id {
 		return 0, ""
 	}
+	if s.Night && n.Kind == "clean" && wall.Year() < 2024 {
+		// Hold a routine startup until the clock can identify the night.
+		return 0, ""
+	}
 	body := s.Alerts.bootMessage(n.Kind, active, wall, up, synced)
 	if body == "" {
+		return 0, ""
+	}
+	if due := s.morning(wall); due != 0 && n.Kind == "clean" {
+		if holdNight(filepath.Dir(path), s, due, cleanRestart) {
+			os.Remove(path)
+		}
 		return 0, ""
 	}
 	code, route := send(s, "sendMessage", body, false)
