@@ -46,7 +46,7 @@ mwan3 status
 df -h /overlay /tmp
 ```
 
-The installer selects a package by the exact architecture reported by the package manager. OpenWrt 24.10 uses IPKs and 25.12 uses APKs. Builds cover ARMv7, ARM64, MIPS, MIPSel and x86_64. Only the AX3000T configuration above has been tested on a physical router. Other targets and APK support are experimental. See the [build matrix](docs/DEVELOPMENT.md#platforms).
+The installer selects a package by the exact architecture reported by the package manager. OpenWrt 24.10 uses IPKs and 25.12 uses APKs. Builds cover ARMv7, ARM64, MIPS, MIPSel and x86_64. Only the AX3000T configuration above has been tested on a physical router. We tested APK installation and rollback in an isolated OpenWrt 25.12.7 ARM64 environment. Other targets and APK support are experimental. See the [build matrix](docs/DEVELOPMENT.md#platforms).
 
 </details>
 
@@ -55,7 +55,7 @@ The installer selects a package by the exact architecture reported by the packag
 Log in to the router as `root` and run this command.
 
 ```sh
-wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh) && sh -c "$wp"
+wp=$(wget -4O- https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.2.0-r1/install.sh) && sh -c "$wp"
 ```
 
 1. Choose English or Russian for LuCI and Telegram separately.
@@ -69,7 +69,7 @@ The installer fetches the latest stable release and checks the signature and pac
 
 For OpenWrt 24.10, download the IPKs matching your architecture from the [latest release](https://github.com/AKFeed/luci-app-wan-telegram/releases/latest). Open **System → Software** in LuCI and upload the main package first. For APKs use the SSH installer, which checks the WAN Pulse signature before installation.
 
-- **luci-app-wan-telegram** uses about 3.51 MiB on the AX3000T.
+- **luci-app-wan-telegram** uses about 3.58 MiB on the AX3000T.
 - **wan-telegram-vpn** adds 5.56 MiB on that router for fallback delivery. You can install it later from **Settings → Updates and modules**.
 
 </details>
@@ -80,7 +80,7 @@ For OpenWrt 24.10, download the IPKs matching your architecture from the [latest
 Keep the following commands in the same SSH session. Start with a dry run.
 
 ```sh
-f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.1.1-r1/install.sh && sh "$f" --lang en --check
+f=$(mktemp) && wget -4 -O "$f" https://raw.githubusercontent.com/AKFeed/luci-app-wan-telegram/v3.2.0-r1/install.sh && sh "$f" --lang en --check
 ```
 
 After a successful check, choose the options for this router. For example, to install both packages with an English interface and Russian messages, run
@@ -147,6 +147,14 @@ LAN2 supplies internet access. The add-on provides another route to Telegram if 
 | 18:12 | WAN recovers | 🟢 **Primary WAN restored** after 12 minutes on backup |
 
 If WAN had recovered at 18:03, the bot would have skipped both alerts. During a total outage, the router waits until a connection returns to send the report. **Rebooting clears the queue.** Times in messages use Moscow time.
+
+Enable **Brief outage summary** in **Settings → Notifications** for one message when three or more interruptions end before the configured delay. A 30-minute window starts on the first brief recovery. The next check after it closes reports counts and cumulative duration per link. Full outages and sustained failures keep separate alerts. Summaries are off by default.
+
+When a link fails, WAN Pulse records available evidence about Ethernet carrier, port speed, interface and PPPoE state, gateway ping, router DNS and the local Tachyon proxy. A gateway can ignore pings and the router resolver can already use the backup. These observations help investigate an outage without assigning blame.
+
+See **Servers** for the last successful check. Only failed checks stay in the journal. Scans yield to delivery and wait for route changes to settle. They also respect the locks used by the local `yt-region` and `twitch-region` scripts.
+
+The SSH installer and the built-in updater from 3.2 onward stage signed copies of installed packages before an upgrade. Failed installation or local health checks trigger an automatic restore attempt. A failed release is skipped on subsequent automatic runs. Upgrades initiated from an older app, manual package uploads and power loss during installation are outside this protection.
 
 <a id="screenshots"></a>
 

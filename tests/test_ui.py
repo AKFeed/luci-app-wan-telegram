@@ -448,6 +448,29 @@ def test(page):
     print("PASS both languages, first run and unsaved form guard")
     print("PASS offline UI, presets, cancellation, single WAN, switches, fields, errors, RPC count, layout")
 
+def test_incidents(page):
+    page.set_default_timeout(3900)
+    view=filedata('wan-telegram.js').decode()
+    for lang in ['ru','en']:
+        h=HARNESS.replace("language:'ru'","language:'"+lang+"'",1)
+        h=h.replace('events:[]',"events:[{time:1700000000,up:2,kind:'summary',from:4},{time:1700000000,up:1,kind:'wan2',detail:'PPPoE <test>'}]")
+        h=h.replace("state:'ok'","state:'deferred'").replace("busy:false,info:{}","busy:false,info:{result:'rolled_back'}")
+        page.evaluate(h,view)
+        text=page.locator('.wp-history').inner_text()
+        assert 'PPPoE <test>' in text and ('Краткие сбои' if lang=='ru' else 'Brief interruptions') in text
+        page.locator('#tg-tab-1').click()
+        assert ('отложена' if lang=='ru' else 'postponed') in page.locator('.scan-info').inner_text()
+        page.locator('#tg-tab-2').click()
+        assert ('версия восстановлена' if lang=='ru' else 'version restored') in page.locator('#tgwan').text_content()
+        assert page.locator('#tg-alerts').evaluate('e=>e.open')
+        box=page.locator('#tg-summary')
+        if not box.count(): raise AssertionError('missing summary control')
+        assert not box.is_checked()
+        page.locator('#tg-summary+.track').click()
+        page.locator('button.primary').click()
+        assert box.is_checked() and page.locator('button.primary').is_disabled()
+    print('PASS RU/EN diagnostics, deferral, summary toggle and recovery status')
+
 def test_network(page):
     page.set_default_timeout(4000)
     page.route("**/*",lambda req:req.abort())
@@ -483,6 +506,7 @@ def test_network(page):
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
+        test_incidents(browser.new_page())
         test_network(browser.new_page())
         test_polling(browser.new_page())
         test_intervals(browser.new_page())

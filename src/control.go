@@ -16,7 +16,7 @@ import (
 const botFile = configDir + "bot"
 const routeFile = configDir + "routes"
 const liveConfig = "/etc/tachyon-core/config.json"
-const methods = `{"status":{},"poll":{"revision":""},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":""},"rescan":{},"check":{},"test":{}}`
+const methods = `{"status":{},"poll":{"revision":""},"clear_history":{},"trim_history":{},"language":{"lang":""},"alert_language":{"lang":""},"update":{"operation":""},"save":{"enabled":true,"backup":true,"token":"","chat":"","label":"","channels":"","startup":true,"delay":"","reserve_delay":"","direct":true,"scan_hours":"","network":"","summary":true},"rescan":{},"check":{},"test":{}}`
 
 type obj = map[string]any
 type Settings struct {
@@ -27,6 +27,7 @@ type Settings struct {
 	Channels                string
 	Enabled, Backup, Direct bool
 	Startup                 bool
+	Summary                 bool
 	Delay, ReserveDelay     int64
 	ScanHours               int64
 }
@@ -73,6 +74,8 @@ func config() Settings {
 			}
 		}
 		switch lines[i] {
+		case "summary":
+			s.Summary = true
 		case "startup":
 			s.Startup = true
 		case "channels=single", "channels=dual":
@@ -128,6 +131,9 @@ func (s Settings) save() bool {
 	}
 	if !s.Backup || s.Direct {
 		txt += "primary-only\n"
+	}
+	if s.Summary {
+		txt += "summary\n"
 	}
 	if s.Startup {
 		txt += "startup\n"
@@ -207,7 +213,7 @@ func fullStatus(s Settings, x snapshot, ports []port, scanning, upgrading bool) 
 		pool = publicPool(set, s.ScanHours, scanning)
 		count = len(set.Outbounds)
 	}
-	return obj{"network": s.Network, "live": liveStatus(x, v, ports), "alert_language": s.Alerts, "language": uiLanguage(), "updates": currentUpdate(upgrading), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
+	return obj{"summary": s.Summary, "network": s.Network, "live": liveStatus(x, v, ports), "alert_language": s.Alerts, "language": uiLanguage(), "updates": currentUpdate(upgrading), "vpn_installed": hasVPN(), "direct": s.Direct, "pool": pool, "ok": true, "configured": s.valid(), "label": s.Label, "pair": s.pairID(), "tail": tail, "enabled": s.Enabled, "backup": s.Backup, "startup": s.Startup, "channels": s.Channels, "delay": strconv.FormatInt(s.Delay, 10), "reserve_delay": strconv.FormatInt(s.ReserveDelay, 10), "scan_hours": strconv.FormatInt(s.ScanHours, 10), "reserve": v.Reserve, "monitored": v.Dual, "policy": v.Active, "queued": queued, "last": info, "nodes": count}
 }
 func record(code int, route string, test bool, label, body string) {
 	logEvent(deliveryEntry(code, route, test, label, body))
@@ -291,6 +297,7 @@ func rpc(action string) obj {
 			Channels                *string
 			Network                 *string
 			Startup                 *bool
+			Summary                 *bool
 			Delay                   *string
 			ReserveDelay            *string `json:"reserve_delay"`
 			ScanHours               *string `json:"scan_hours"`
@@ -300,6 +307,9 @@ func rpc(action string) obj {
 			return obj{"error": "invalid"}
 		}
 		next := s
+		if input.Summary != nil {
+			next.Summary = *input.Summary
+		}
 		if input.ScanHours != nil {
 			hours, ok := parseScanHours(*input.ScanHours)
 			if !ok {
@@ -419,6 +429,13 @@ func rpc(action string) obj {
 				m.store()
 			}
 		}
+		if s.Summary != next.Summary && next.Enabled {
+			m := loadMonitor(next.Channels)
+			if m.Burst.Start != 0 {
+				m.Burst = burst{}
+				m.store()
+			}
+		}
 		if next.usePool() && (!s.usePool() || changed) {
 			startScan()
 		}
@@ -447,6 +464,10 @@ func dispatch() {
 	}
 	os.MkdirAll(runtimeDir, 0700)
 	switch os.Args[1] {
+	case "migrate-journal":
+		if !writeJournal(journalFile, func(*journal) bool { return false }) {
+			os.Exit(1)
+		}
 	case "maintain":
 		if len(os.Args) == 3 {
 			maintain(os.Args[2])

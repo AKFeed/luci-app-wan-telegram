@@ -116,7 +116,7 @@ uninstall_pulse() (
     fi
 
     # Only files created by WAN Pulse. Never recurse into backup or user folders.
-    settings='bot routes routes.previous language alert-language auto-update boot.json'
+    settings='bot routes routes.previous language alert-language auto-update rejected-version boot.json'
     runtime='queue queue.previous next last monitor.json devices.json journal.json delivery boot.pending scan.json updates.json next-check'
     locks='upgrade.lock send.lock scan.lock state.lock journal.json.lock delay.lock reserve-delay.lock speed-delay.lock'
     unsafe() {

@@ -149,7 +149,7 @@ function eventInfo(e){
     case 'reserve-down':return ['info','amber',tr('LAN2 недоступен').replace('LAN2',()=>e.label||'LAN2'),delayed||tr('Основной канал')];
     case 'port':return ['port','good',tr('Скорость WAN').replace('WAN',()=>e.label||'WAN'),speedText(e.to)];
     case 'speed':return ['port',e.from>e.to?'amber':'good',tr('Изменилась скорость WAN').replace('WAN',()=>e.label||'WAN'),speedText(e.from)+' → '+speedText(e.to)];
-    case 'scan':return ['shield','blue',tr('Серверы проверены'),e.to+tr(' из ')+e.from];
+    case 'summary':return ['clock','amber',tr('Краткие сбои связи'),tr('За 30 минут · ')+e.from];
     case 'scan-failed':return ['shield','amber',tr('Не удалось обновить серверы'),tr('Серверы для Telegram')];
     case 'test':return ['send','blue',tr('Тест отправлен'),via];
     case 'sent':return ['send','blue',tr('Уведомление отправлено'),via];
@@ -236,7 +236,7 @@ function timeline(openDelays,stamp,onClear){
             const time=el('time','wp-time',new Date(e.time*1000).toLocaleTimeString(language==='en'?'en-GB':'ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'}));
             time.title=stamp(e.time);
             if(new Date(e.time*1000+10800000).toISOString().slice(0,10)!==new Date(Date.now()+10800000).toISOString().slice(0,10))time.textContent=stamp(e.time).split(',')[0]+' '+time.textContent;
-            item.append(box('wp-symbol '+tone,[icon(symbol)]),box('wp-detail',[el('strong','',text),note(desc+(e.text?' ↗':''))]),time);
+            item.append(box('wp-symbol '+tone,[icon(symbol)]),box('wp-detail',[el('strong','',text),note([desc,e.detail].filter(Boolean).join(' · ')+(e.text?' ↗':''))]),time);
             if(e.text){
                 item.type='button';
                 item.setAttribute('aria-pressed',String(e===shown));

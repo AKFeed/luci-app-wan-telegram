@@ -11,7 +11,7 @@ const pollStatus = rpcCall('poll',['revision']);
 const refreshStatus = d=>d.revision?pollStatus(d.revision).catch(()=>getStatus()):getStatus();
 const clearHistory = rpcCall('clear_history');
 const trimHistory = rpcCall('trim_history');
-const saveSettings = rpcCall('save',['enabled','backup','token','chat','label','channels','startup','delay','reserve_delay','direct','scan_hours','network']);
+const saveSettings = rpcCall('save',['enabled','backup','token','chat','label','channels','startup','delay','reserve_delay','direct','scan_hours','network','summary']);
 const scanPool = rpcCall('rescan'), checkVPN = rpcCall('check'), sendTest = rpcCall('test');
 const catalog='__EN__';
 const setLanguage=rpcCall('language',['lang']);
@@ -98,6 +98,7 @@ return view.extend({
         const intervals=presets();
         if (!data.ok) return E('p',{},[tr('Не удалось получить настройки Telegram. '),E('button',{'class':'btn',type:'button',click:()=>location.reload()},tr('Повторить'))]);
         const root=box('tg-root'); root.id='tgwan';
+        const summarySwitch=E('input',{type:'checkbox',id:'tg-summary'});
         const enabled=E('input',{type:'checkbox'}), startup=E('input',{type:'checkbox'}), backup=E('input',{type:'checkbox'});
         const channels=E('select',{id:'tg-mode'},[
             E('option',{value:'auto'},tr('Авто')), E('option',{value:'single'},tr('Только WAN')), E('option',{value:'dual'},tr('С резервом'))]);
@@ -180,6 +181,7 @@ return view.extend({
             const failed={missing:tr('В конфигурации Tachyon нет совместимых серверов.'),unreachable:tr('Telegram не ответил через проверенные серверы.'),limit:tr('Telegram ограничил запросы.'),chat:tr('Не удалось подтвердить доступ к чату.'),io:tr('Не удалось сохранить результат.'),interrupted:tr('Предыдущая проверка прервалась.'),changed:tr('Настройки изменились во время проверки.')};
             const warning=failed[info.state];
             poolStatus.textContent=p.running?(info.done===3?tr('Подтверждаю доступ к чату…'):tr('Проверка Telegram · завершено замеров ')+(info.done||0)+tr(' из 3 на каждом сервере…')):
+                info.state==='deferred'?tr('Проверка отложена. Роутер повторит её после завершения других задач и стабилизации связи.'):
                 warning?warning+(items.length?tr(' Сохранён прежний список.'):''):
                 p.checked?tr('Наведи курсор на полоску, чтобы увидеть задержку, или на оценку стабильности, чтобы открыть график. На телефоне коснись нужного элемента.'):'';
             poolStatus.className='sub scan-info'+(warning&&!p.running?' alert-text':'');
@@ -242,7 +244,13 @@ return view.extend({
             setting(auto,tr('Устанавливать автоматически'),tr('Раз в сутки роутер проверяет стабильный выпуск на GitHub. По умолчанию он только показывает доступную версию.')),
             box('trust',[icon('shield'),note(tr('Перед установкой проверяются подпись Ed25519 и контрольные суммы пакетов. Обновляются только установленные компоненты.')),project])
         ]);
-        const results={current:tr('Установлена последняя версия.'),available:tr('Есть новая версия.'),installed:tr('Модуль установлен. Включи резервную доставку и сохрани настройки.'),removed:tr('Модуль удалён.'),updated:tr('Пакеты обновлены. Перезагрузи страницу.'),
+        const results={
+            no_backup:tr('Не удалось подготовить подписанные пакеты для отката. Обновление отменено.'),
+            unhealthy:tr('Текущая установка не прошла проверку. Пакеты не изменены.'),
+            rolled_back:tr('Обновление не прошло проверку. Предыдущая версия восстановлена.'),
+            restore_failed:tr('Автоматический откат не завершён. Проверь установленные пакеты вручную.'),
+            quarantined:tr('Автоустановка этого выпуска приостановлена после сбоя. Повторить можно вручную.'),
+            current:tr('Установлена последняя версия.'),available:tr('Есть новая версия.'),installed:tr('Модуль установлен. Включи резервную доставку и сохрани настройки.'),removed:tr('Модуль удалён.'),updated:tr('Пакеты обновлены. Перезагрузи страницу.'),
             network:tr('GitHub недоступен. Проверь подключение и время на роутере.'),signature:tr('Подпись или параметры выпуска не прошли проверку.'),hash:tr('Контрольная сумма пакета не совпала.'),space:tr('Недостаточно свободного места для установки.'),opkg:tr('Ошибка установки. Проверь пакеты в разделе «Система → Программное обеспечение».'),inuse:tr('Сначала отключи резервный VPN и сохрани настройки.'),busy:tr('Роутер занят. Повтори попытку позже.'),io:tr('Не удалось записать данные на роутер.')};
         const positive=['current','available','installed','removed','updated'];
         const tabAlert=el('span','bubble');
@@ -275,6 +283,7 @@ return view.extend({
             box('wp-settings-grid',[
                 box('events',[title('bell',tr('Что отправлять')),
                     setting(enabled,tr('Сбои интернета'),tr('Смена канала и отчёт после восстановления связи.')),
+                    setting(summarySwitch,tr('Сводка коротких сбоев'),tr('Одно сообщение, если за 30 минут было хотя бы 3 сбоя короче заданной задержки.')),
                     setting(startup,tr('Запуск роутера'),tr('Штатная перезагрузка, внезапное отключение или сбой ядра.')),
                     box('setting mode',[box('caption',[E('label',{'for':'tg-alert-language'},tr('Язык уведомлений в Telegram')),note(tr('Сохраняется сразу. Язык интерфейса останется прежним.'))]),alerts])]),
                 box('delay',[title('clock',tr('Каналы и задержки')),
@@ -407,13 +416,13 @@ return view.extend({
         }
         function changed() {
             return net.changed() || scanHours.value!==(data.scan_hours??'3') || sw.value!==(data.delay||'300') || loss.value!==(data.reserve_delay||'300') || channels.value!==data.channels || enabled.checked!==data.enabled ||
-                startup.checked!==!!data.startup || !vpn.checked!==!!data.direct || (vpn.checked && backup.checked!==data.backup) || label.value.trim()!==(data.label||'') ||
+                summarySwitch.checked!==!!data.summary || startup.checked!==!!data.startup || !vpn.checked!==!!data.direct || (vpn.checked && backup.checked!==data.backup) || label.value.trim()!==(data.label||'') ||
                 !!(token.value.trim()||chat.value.trim());
         }
         function controls() {
             dirty=changed();
             const lock=!!busy||!!data.updates?.busy, off=!enabled.checked||channels.value==='single';
-            for(const input of [enabled,startup,vpn,backup,channels,label,token,chat]) input.disabled=lock;
+            for(const input of [enabled,summarySwitch,startup,vpn,backup,channels,label,token,chat]) input.disabled=lock;
             net.controls(lock,channels.value,enabled.checked);
             firstChoice.querySelectorAll('button').forEach(button=>button.disabled=lock||dirty);
             firstChoice.hidden=!!data.language||dirty;
@@ -457,7 +466,7 @@ return view.extend({
         }
         function fill(d) {
             data=d;
-            enabled.checked=d.enabled; startup.checked=!!d.startup; vpn.checked=!d.direct; backup.checked=!!d.vpn_installed&&(d.direct||!!d.backup);
+            summarySwitch.checked=!!d.summary; enabled.checked=d.enabled; startup.checked=!!d.startup; vpn.checked=!d.direct; backup.checked=!!d.vpn_installed&&(d.direct||!!d.backup);
             showAlerts(d.alert_language||'ru');
             maintenance(d);
             updatePool(d.pool);
@@ -481,7 +490,7 @@ return view.extend({
         function renderStatus(d){
             const live=d.live||{};
             const cards=JSON.stringify([d.network,live.states,live.ports,live.selected,live.wan,live.primary,live.standby,d.policy,d.reserve,d.monitored,d.configured,
-                d.queued,d.enabled,d.startup,d.backup,d.vpn_installed,d.direct]);
+                d.queued,d.enabled,d.summary,d.startup,d.backup,d.vpn_installed,d.direct]);
             if(cards!==lastOverview){
                 overview(d,hero,stats);
                 lastOverview=cards;
@@ -522,7 +531,7 @@ return view.extend({
             let accepted=false;
             try {
                 const r=await (op==='refresh'?getStatus():op==='clear'?(keepRecent?trimHistory():clearHistory()):op==='rescan'?scanPool():op==='check'?checkVPN():op==='test'?sendTest():
-                    saveSettings(enabled.checked,vpn.checked&&backup.checked,token.value.trim(),chat.value.trim(),label.value.trim(),channels.value,startup.checked,sw.value,loss.value,!vpn.checked,scanHours.value,net.value()));
+                    saveSettings(enabled.checked,vpn.checked&&backup.checked,token.value.trim(),chat.value.trim(),label.value.trim(),channels.value,startup.checked,sw.value,loss.value,!vpn.checked,scanHours.value,net.value(),summarySwitch.checked));
                 if(!r.ok) {
                     if(op==='save'&&['name','invalid','chat'].includes(r.error)){openFold(botFold);}
                     message(op==='clear'?tr('Не удалось очистить историю событий. Попробуй ещё раз.'):explain(r),'bad');return;
@@ -540,7 +549,7 @@ return view.extend({
                 message(accepted?tr('Действие выполнено. Обнови страницу, чтобы увидеть актуальный статус.'):tr('Роутер не ответил. Обнови страницу для проверки.'),'bad');
             } finally {busy='';controls();}
         }
-        for(const input of [enabled,vpn,backup,startup,channels,scanHours,...timers]) input.addEventListener('change',()=>{
+        for(const input of [enabled,vpn,backup,startup,summarySwitch,channels,scanHours,...timers]) input.addEventListener('change',()=>{
             message('');controls();
         });
         for(const input of [label,token,chat]) input.addEventListener('input',()=>{

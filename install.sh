@@ -36,7 +36,11 @@ detect_target() {
         arch=$(opkg print-architecture | awk '$1=="arch" && $2!="all" && $2!="noarch" && $3+0>p {p=$3+0; a=$2} END {print a}')
     elif grep -Eq "^DISTRIB_RELEASE=['\"]?25\.12([.'\"]|$)" /etc/openwrt_release && command -v apk >/dev/null; then
         format=apk
-        arch=$(apk --print-arch)
+        if [ -s /etc/apk/arch ]; then
+            arch=$(cat /etc/apk/arch)
+        else
+            arch=$(apk --print-arch)
+        fi
     else
         fail 'Нужен OpenWrt 24.10 с opkg или 25.12 с apk.' 'Requires OpenWrt 24.10 with opkg or 25.12 with apk.'
     fi
@@ -95,14 +99,56 @@ verify_release() {
 untrusted comment: WAN Pulse
 RWTp37OPSPzl1unfs49I/OXWiorAJWNUnWDtvuebY/kV6xcnGM6j/JfK
 KEY
-    get "$releases/latest/download/manifest.json" "$work/manifest.json" 16384
-    get "$releases/latest/download/manifest.usig" "$work/manifest.usig" 512
+    get "$releases/${1:-latest/download}/manifest.json" "$work/manifest.json" 16384
+    get "$releases/${1:-latest/download}/manifest.usig" "$work/manifest.usig" 512
     usign -V -q -p "$work/key" -m "$work/manifest.json" -x "$work/manifest.usig" || \
         fail 'Подпись выпуска не прошла проверку.' 'Release signature verification failed.'
     version=$(field '@.version')
     [ "$(field '@.repo')" = "$repo" ] && [ -n "$(asset "$core" sha256)" ] && \
         printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || \
         fail 'Выпуск не подходит для этого роутера.' 'Incompatible release.'
+}
+stage_previous() (
+    # Keep the new manifest intact in the parent and verify the exact old tag.
+    work=$work/previous
+    mkdir "$work" || exit 1
+    verify_release "download/v$previous"
+    [ "$version" = "$previous" ] || exit 1
+    download_package "$core"
+    if [ -n "$extra" ]; then download_package "$addon"; fi
+)
+check_install() {
+    [ "$(installed "$core")" = "$1" ] || return 1
+    [ -s /www/luci-static/resources/view/wan-telegram.js ] || return 1
+    [ "$(/usr/libexec/rpcd/wan-telegram call status | jsonfilter -e '@.updates.version')" = "$1" ] || return 1
+    if [ "$2" = yes ]; then
+        [ "$(installed "$addon")" = "$1" ] || return 1
+        [ "$(printf '%s\n' '{"Method":"probe","TimeoutMS":500}' | /usr/libexec/wan-tg-vless | jsonfilter -e '@.Stage')" = config ] || return 1
+    fi
+}
+install_local() {
+    if [ "$format" = apk ]; then
+        apk add --no-network --repositories-file /dev/null --allow-untrusted "$@"
+    else
+        opkg install "$@"
+    fi
+}
+restore_previous() {
+    set -- "$work/previous/${core}_${previous}_$arch.$format"
+    had_vpn=no
+    if [ -n "$extra" ]; then
+        set -- "$@" "$work/previous/${addon}_${previous}_$arch.$format"
+        had_vpn=yes
+    elif [ -n "$(installed "$addon")" ]; then
+        if [ "$format" = apk ]; then apk del "$addon" || return 1
+        else opkg remove "$addon" || return 1; fi
+    fi
+    if [ "$format" = apk ]; then
+        install_local --force-reinstall "$@" || return 1
+    else
+        opkg --force-downgrade install "$@" || return 1
+    fi
+    check_install "$previous" "$had_vpn"
 }
 choose_language() {
     saved=
@@ -222,6 +268,15 @@ main() {
         say 'Проверка пройдена. Ничего не установлено.' 'Checks passed. Nothing was installed.'
         exit 0
     fi
+    previous=$(installed "$core")
+    rollback=no
+    if [ -n "$previous" ] && [ "$previous" != "$version" ]; then
+        printf '%s\n' "$previous" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' || exit 1
+        [ -z "$extra" ] || [ "$extra" = "$previous" ] || fail 'Версии пакетов различаются.' 'Installed package versions differ.'
+        say 'Загружаю подписанные пакеты для отката…' 'Staging signed packages for rollback…'
+        stage_previous
+        rollback=yes
+    fi
     # Let queued WAN events finish before replacing the running program.
     if [ -d /var/run/wan-telegram ]; then
         run=/var/run/wan-telegram
@@ -229,13 +284,15 @@ main() {
         flock -n 7 && flock -n 8 && flock -n 9 && [ ! -s "$run/queue" ] && [ ! -s "$run/boot.pending" ] || \
             fail 'WAN Pulse сейчас занят. Повтори попытку через минуту.' 'WAN Pulse is busy. Please try again in a minute.'
     fi
-    if [ "$format" = apk ]; then
-        apk add --no-network --repositories-file /dev/null --allow-untrusted "$@"
-    else
-        opkg install "$@"
+    [ "$(installed "$core")" = "$previous" ] && [ "$(installed "$addon")" = "$extra" ] || exit 1
+    if ! install_local "$@" || ! check_install "$version" "$vpn"; then
+        [ "$rollback" = yes ] || fail 'Проверь установленные пакеты.' 'Check the installed packages.'
+        if restore_previous; then
+            printf '%s\n' "$version" >/etc/wan-telegram/rejected-version
+            fail 'Предыдущая версия восстановлена.' 'Previous version restored.'
+        fi
+        fail 'Откат не завершён. Проверь пакеты.' 'Rollback incomplete. Check your packages.'
     fi
-    [ "$(installed "$core")" = "$version" ] || exit 1
-    [ "$vpn" != yes ] || [ "$(installed "$addon")" = "$version" ] || exit 1
     printf '{"lang":"%s"}\n' "$lang" | /usr/libexec/wan-tg call language | grep -q '"ok":true' || \
         fail 'Язык можно выбрать при первом открытии WAN Pulse.' 'Select your language when opening WAN Pulse.'
     printf '{"lang":"%s"}\n' "$alerts" | /usr/libexec/wan-tg call alert_language | grep -q '"ok":true' || \

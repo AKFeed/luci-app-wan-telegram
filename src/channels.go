@@ -20,6 +20,7 @@ type channelState struct {
 }
 type changes struct {
 	bodies          []string
+	related         []linkMessage
 	events          []entry
 	wait, speedWait int64
 }
@@ -35,6 +36,14 @@ func (c *changes) notify(body string) {
 	}
 }
 
+type linkMessage struct{ position, channel int }
+
+func (c *changes) notifyLink(body string, i int) {
+	if body != "" {
+		c.related = append(c.related, linkMessage{len(c.bodies), i})
+		c.notify(body)
+	}
+}
 func (l alertLocale) rate(speed int) string {
 	if speed >= 1000 && speed%100 == 0 {
 		rate := fmt.Sprintf("%g", float64(speed)/1000)
@@ -109,7 +118,7 @@ func (m *monitor) standbys(c *changes, x snapshot, ms int64, wall time.Time, s S
 			d.Reported = false
 		} else if state == "online" {
 			if d.Reported {
-				c.notify(x.render(s.Alerts.reserveBack(wall, elapsed(ms, d.LostMS)/1000), i))
+				c.notifyLink(x.render(s.Alerts.reserveBack(wall, elapsed(ms, d.LostMS)/1000), i), i)
 			}
 			d.LostMS = 0
 			d.Reported = false
@@ -122,7 +131,7 @@ func (m *monitor) standbys(c *changes, x snapshot, ms int64, wall time.Time, s S
 				if left := s.ReserveDelay*1000 - passed; left > 0 {
 					earlier(&c.wait, left)
 				} else {
-					c.notify(x.render(s.Alerts.reserveLoss(wall, passed), i))
+					c.notifyLink(x.render(s.Alerts.reserveLoss(wall, passed), i), i)
 					d.Reported = true
 				}
 			}
@@ -164,7 +173,13 @@ func (m *monitor) collect(x snapshot, ports []port, ms int64, wall time.Time, s 
 			}
 		}
 		earlier(&c.wait, wait*1000)
-		c.notify(x.render(body, m.BackupIndex))
+		affected := 0
+		if prev.Active == "offline" && prev.Before == "wan2" {
+			affected = prev.BackupIndex
+		} else if v.Active == "wan" && (prev.Active == "wan" || prev.PendingMS != 0) {
+			affected = 1
+		}
+		c.notifyLink(x.render(body, m.BackupIndex), affected)
 		if e.Kind != "" {
 			e.Label = x.label(x.activeIndex(v))
 			if strings.HasPrefix(e.Kind, "reserve-") {
@@ -184,5 +199,6 @@ func (m *monitor) collect(x snapshot, ports []port, ms int64, wall time.Time, s 
 		}
 		d.speed(&c, p, link, s.Alerts, ms, wall)
 	}
+	m.summarize(&c, prev, x, ms, wall, s)
 	return c
 }

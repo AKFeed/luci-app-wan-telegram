@@ -265,7 +265,7 @@ func pick(ranked []measured, confirm func(*Node) int) (selection, string) {
 	return set, "ok"
 }
 func (s Settings) usePool() bool { return s.valid() && !s.Direct && s.Backup }
-func measure(nodes []Node, progress func(int)) []measured {
+func measure(nodes []Node, progress func(int), stop func() bool) []measured {
 	results := make([]measured, len(nodes))
 	for i, n := range nodes {
 		results[i].Node = n
@@ -296,6 +296,11 @@ func measure(nodes []Node, progress func(int)) []measured {
 			}()
 		}
 		for i := range nodes {
+			if stop() {
+				close(jobs)
+				wg.Wait()
+				return nil
+			}
 			jobs <- i
 		}
 		close(jobs)
@@ -323,6 +328,14 @@ func runScan(force bool) {
 	if !force && prior.unchanged(files, s.ScanHours, uptime()) {
 		return
 	}
+	deferScan := func() {
+		saveJSON(scanFile, scanReport{State: "deferred", Time: time.Now().Unix(), Retry: uptime() + 30, Inputs: &files})
+	}
+	stop := scanInterrupted(s.Channels)
+	if stop() || lockBusy("upgrade") {
+		deferScan()
+		return
+	}
 	old := selected(routeFile)
 	nodes, id := source()
 	if !force && !scanDue(old, prior, id, s.ScanHours, time.Now().Unix(), uptime()) {
@@ -332,8 +345,18 @@ func runScan(force bool) {
 		}
 		return
 	}
+	held, ok := regionLocks("/var/lock/", selectors())
+	if !ok {
+		deferScan()
+		return
+	}
+	defer releaseRegions(held)
+	active := loadMonitor(s.Channels).observe(s.snapshot().links).Active
+	if active != "wan" && active != "wan2" {
+		deferScan()
+		return
+	}
 	r := scanReport{State: "running", Source: id, Candidates: len(nodes), Time: time.Now().Unix()}
-	selectedCount := 0
 	finish := func(state string) {
 		r.State = state
 		r.Time = time.Now().Unix()
@@ -343,9 +366,7 @@ func runScan(force bool) {
 			r.Retry = uptime() + 600
 		}
 		saveJSON(scanFile, r)
-		if state == "ok" {
-			logEvent(entry{Kind: "scan", From: r.Candidates, To: selectedCount})
-		} else if state != "changed" {
+		if state != "ok" && state != "changed" && state != "deferred" {
 			logEvent(entry{Kind: "scan-failed"})
 		}
 	}
@@ -356,7 +377,11 @@ func runScan(force bool) {
 	if !saveJSON(scanFile, r) {
 		return
 	}
-	samples := measure(nodes, func(round int) { r.Done = round; saveJSON(scanFile, r) })
+	samples := measure(nodes, func(round int) { r.Done = round; saveJSON(scanFile, r) }, stop)
+	if len(samples) == 0 && config().usePool() {
+		deferScan()
+		return
+	}
 	if len(samples) == 0 || !config().usePool() {
 		finish("changed")
 		return
@@ -364,17 +389,26 @@ func runScan(force bool) {
 	extendHistory(samples, old.History)
 	ranked := order(samples, old.Outbounds)
 	first := true
+	interrupted := false
 	set, state := pick(ranked, func(n *Node) int {
 		if !first {
 			time.Sleep(1100 * time.Millisecond)
 		}
 		first = false
+		if stop() {
+			interrupted = true
+			return confirmationCanceled
+		}
 		if cur := config(); !cur.usePool() || cur.Token != s.Token || cur.Chat != s.Chat {
 			return confirmationCanceled
 		}
 		code, _ := request(n, "getChat", s.Token, s.Chat, "", 3400*time.Millisecond)
 		return code
 	})
+	if interrupted || stop() {
+		deferScan()
+		return
+	}
 	if state != "ok" {
 		finish(state)
 		return
@@ -387,6 +421,10 @@ func runScan(force bool) {
 	}
 	defer guardState.Close()
 	cur := config()
+	if stop() || loadMonitor(cur.Channels).observe(cur.snapshot().links).Active != active {
+		deferScan()
+		return
+	}
 	files = inputs()
 	_, latest := source()
 	if latest != id || !cur.usePool() || cur.Token != s.Token || cur.Chat != s.Chat {
@@ -405,7 +443,6 @@ func runScan(force bool) {
 		finish("io")
 		return
 	}
-	selectedCount = len(set.Outbounds)
 	files[2] = stamp(routeFile)
 	r.Inputs = &files
 	finish("ok")

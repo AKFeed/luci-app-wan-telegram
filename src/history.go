@@ -21,16 +21,17 @@ const (
 )
 
 type entry struct {
-	Label string `json:"label,omitempty"`
-	Kind  string `json:"kind"`
-	Time  int64  `json:"time"`
-	Up    int64  `json:"up"`
-	Route string `json:"route,omitempty"`
-	Text  string `json:"text,omitempty"`
-	Code  int    `json:"code,omitempty"`
-	Delay int64  `json:"delay,omitempty"`
-	From  int    `json:"from,omitempty"`
-	To    int    `json:"to,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Kind   string `json:"kind"`
+	Time   int64  `json:"time"`
+	Up     int64  `json:"up"`
+	Route  string `json:"route,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Code   int    `json:"code,omitempty"`
+	Delay  int64  `json:"delay,omitempty"`
+	From   int    `json:"from,omitempty"`
+	To     int    `json:"to,omitempty"`
 }
 
 type journal struct {
@@ -58,9 +59,10 @@ func writeJournal(path string, update func(*journal) bool) bool {
 		return false
 	}
 	j := readJournal(path)
+	migrated := j.prune(uptime())
 	changed := update(&j)
 	// The existing minute check also takes this path with no new event.
-	if j.prune(uptime()) || changed {
+	if j.prune(uptime()) || migrated || changed {
 		return saveJSON(path, j)
 	}
 	return true
@@ -85,6 +87,14 @@ func clearHistory(path string, keepRecent bool) bool {
 // old events once the current day has enough entries. Uptime ignores NTP.
 func (j *journal) prune(up int64) bool {
 	before := len(j.Entries)
+	// Migrate old scan receipts even when fewer than six real events remain.
+	kept := j.Entries[:0]
+	for _, e := range j.Entries {
+		if e.Kind != "scan" {
+			kept = append(kept, e)
+		}
+	}
+	j.Entries = kept
 	for len(j.Entries) > journalKeep && up-j.Entries[len(j.Entries)-1].Up >= journalAge {
 		j.Entries = j.Entries[:len(j.Entries)-1]
 	}
@@ -93,6 +103,9 @@ func (j *journal) prune(up int64) bool {
 
 func (j *journal) add(e entry) {
 	// Keep the first failure visible without letting retries fill the journal.
+	if e.Kind == "scan" {
+		return
+	}
 	if e.Kind == "failure" && len(j.Entries) > 0 {
 		prev := j.Entries[0]
 		if prev.Kind == e.Kind && prev.Code == e.Code && prev.Route == e.Route {
@@ -282,5 +295,12 @@ func liveStatus(x snapshot, v view, ports []port) obj {
 		}
 		standby = ports[i]
 	}
-	return obj{"ports": ports, "states": x.States[:len(ports)], "selected": x.activeIndex(v), "wan": x.WAN, "primary": primary, "standby": standby, "events": j.recent(time.Now().UnixMilli(), monotonicMS())}
+	entries := j.recent(time.Now().UnixMilli(), monotonicMS())
+	locale := alertLocale(uiLanguage())
+	for i, e := range entries {
+		if e.Detail != "" {
+			entries[i].Detail = locale.explain(e.Detail)
+		}
+	}
+	return obj{"ports": ports, "states": x.States[:len(ports)], "selected": x.activeIndex(v), "wan": x.WAN, "primary": primary, "standby": standby, "events": entries}
 }

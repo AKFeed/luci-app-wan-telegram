@@ -9,6 +9,9 @@ if [ -f /etc/wan-telegram/bot ]; then
     /usr/sbin/wan-telegram install || exit 1
     if [ ! -s /var/run/wan-telegram/monitor.json ]; then /usr/sbin/wan-telegram baseline; fi
 fi
+if [ -f /var/run/wan-telegram/journal.json ]; then
+    /usr/libexec/wan-tg migrate-journal || exit 1
+fi
 jobs=/etc/crontabs/root
 if ! grep -Eq '^[^#]*/usr/sbin/wan-telegram[[:space:]]+check([[:space:]]|$)' "$jobs" 2>/dev/null; then
     mkdir -p /etc/crontabs || exit 1

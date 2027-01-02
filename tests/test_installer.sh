@@ -77,3 +77,7 @@ apk() {
 grep -q 'Checks passed' result
 [ "$(cat actions)" = simulated ]
 echo 'PASS APK detection and local-only simulation'
+mkdir -p etc/apk
+echo aarch64_generic > etc/apk/arch
+(detect_target; test "$arch" = aarch64_generic)
+echo 'PASS OpenWrt APK architecture selection'

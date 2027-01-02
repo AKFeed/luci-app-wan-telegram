@@ -216,8 +216,13 @@ func packageTarget() (string, string) {
 		if err == nil {
 			return "ipk", opkgArch(string(b))
 		}
-	} else if b, err := exec.Command("apk", "--print-arch").Output(); err == nil {
-		return "apk", strings.TrimSpace(string(b))
+	} else if _, err := exec.LookPath("apk"); err == nil {
+		if raw, e := os.ReadFile("/etc/apk/arch"); e == nil && len(raw) > 0 {
+			return "apk", strings.TrimSpace(string(raw))
+		}
+		if b, e := exec.Command("apk", "--print-arch").Output(); e == nil {
+			return "apk", strings.TrimSpace(string(b))
+		}
 	}
 	return "", ""
 }
@@ -237,12 +242,26 @@ func runPackage(op string, paths []string) bool {
 			return run("apk", "del", vpnPackage)
 		}
 		args := append([]string{"add", "--no-network", "--repositories-file", "/dev/null", "--allow-untrusted"}, paths...)
-		return run("apk", append(args, "--simulate")...) && run("apk", args...)
+		if op == "restore" {
+			args = append(args, "--force-reinstall")
+		}
+		if op != "commit" && !run("apk", append(args, "--simulate")...) {
+			return false
+		}
+		return op == "simulate" || run("apk", args...)
 	}
 	if op == "remove" {
 		return run("opkg", "remove", vpnPackage)
 	}
-	return run("opkg", append([]string{"--noaction", "install"}, paths...)...) && run("opkg", append([]string{"install"}, paths...)...)
+	args := []string{"install"}
+	if op == "restore" {
+		args = []string{"--force-downgrade", "install"}
+	}
+	args = append(args, paths...)
+	if op != "commit" && !run("opkg", append([]string{"--noaction"}, args...)...) {
+		return false
+	}
+	return op == "simulate" || run("opkg", args...)
 }
 func launchUpdate(op string) obj {
 	switch op {
@@ -300,7 +319,7 @@ func maintain(op string) {
 		if op == "daily" || op == "check" || op == "upgrade" {
 			wait := int64(3600)
 			switch u.Result {
-			case "current", "available", "updated":
+			case "current", "available", "updated", "rolled_back", "quarantined", "restore_failed":
 				wait = 86400
 			}
 			atomic(runtimeDir+"next-check", []byte(fmt.Sprintf("%d\n", uptime()+wait)))
@@ -311,7 +330,7 @@ func maintain(op string) {
 			u.Result = "removed"
 			return
 		}
-		u.Result = applyUpdate(op, nil)
+		u.Result = applyUpdate(op, nil, nil, "")
 		return
 	}
 	dir, e := os.MkdirTemp(runtimeDir, "update-")
@@ -346,6 +365,10 @@ func maintain(op string) {
 			u.Result = "current"
 			return
 		}
+		if op != "upgrade" && quarantined(m.Version) {
+			u.Result = "quarantined"
+			return
+		}
 		if op == "check" || (op == "daily" && !autoEnabled()) {
 			u.Result = "available"
 			return
@@ -359,10 +382,26 @@ func maintain(op string) {
 		u.Result = result
 		return
 	}
-	u.Result = applyUpdate(op, paths)
+	var previous []string
+	if op != "install" {
+		previous, result = recoverySet(dir, m, packages)
+		if result != "ok" {
+			u.Result = result
+			return
+		}
+	}
+	u.Result = applyUpdate(op, paths, previous, m.Version)
+	switch u.Result {
+	case "rolled_back", "restore_failed":
+		if !atomic(rejectedFile, []byte(m.Version+"\n")) {
+			os.Remove(autoFile)
+		}
+	case "updated":
+		os.Remove(rejectedFile)
+	}
 }
 
-func applyUpdate(op string, paths []string) string {
+func applyUpdate(op string, paths, previous []string, target string) string {
 	for _, name := range []string{"send", "scan"} {
 		guard := lock(name)
 		if guard == nil {
@@ -396,14 +435,11 @@ func applyUpdate(op string, paths []string) string {
 	if op != "install" && hasVPN() != (len(paths) == 2) {
 		return "busy"
 	}
-	if !runPackage(op, paths) {
-		return "opkg"
-	}
 	if op == "install" {
-		if !hasVPN() {
+		if !runPackage(op, paths) || !hasVPN() {
 			return "opkg"
 		}
 		return "installed"
 	}
-	return "updated"
+	return upgradeTransaction(paths, previous, target, runPackage, healthy)
 }

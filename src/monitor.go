@@ -42,8 +42,11 @@ type monitor struct {
 	ReserveLost      int64
 	Before           string
 	BackupRun        int64
-	PendingMS        int64 `json:",omitempty"`
-	ReservePendingMS int64 `json:",omitempty"`
+	Burst            burst               `json:",omitzero"`
+	Findings         [maxChannels]string `json:",omitzero"`
+	QuietUntil       int64               `json:",omitempty"`
+	PendingMS        int64               `json:",omitempty"`
+	ReservePendingMS int64               `json:",omitempty"`
 }
 
 func parsePolicy(data string) string { return defaultNetwork().parsePolicy(data) }
@@ -251,6 +254,10 @@ func sample(watch bool) bool {
 		}
 	}
 	c := m.collect(x, ports, nowMS, wall, s)
+	m.inspect(&c, previous, x, ports, s)
+	if previous.Active != "" && (m.Active != previous.Active || m.BackupIndex != previous.BackupIndex) {
+		m.QuietUntil = now + 60
+	}
 	if len(c.bodies) > 0 {
 		f, err := os.OpenFile(runtimeDir+"queue", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
@@ -272,7 +279,7 @@ func sample(watch bool) bool {
 		return false
 	}
 	active := m.observe(l).Active
-	if watch && (active == "wan" || active == "wan2") && s.needsWatch() {
+	if watch && (active == "wan" || active == "wan2") && !m.settling(now) && s.needsWatch() {
 		fmt.Print("watch ")
 	}
 	if previous.Active == "" {

@@ -26,6 +26,9 @@ func inputs() scanInputs {
 }
 
 func (r scanReport) unchanged(files scanInputs, hours, up int64) bool {
+	if r.State == "deferred" && r.Retry > up && r.Retry-up <= 30 && r.Inputs != nil && *r.Inputs == files {
+		return true
+	}
 	if r.State != "ok" || r.Inputs == nil || *r.Inputs != files || r.CompletedUp <= 0 || up < r.CompletedUp {
 		return false
 	}
@@ -62,6 +65,11 @@ func scanRemaining(old selection, prior scanReport, hours, now, up int64) int64 
 }
 
 func scanDue(old selection, prior scanReport, id string, hours, now, up int64) bool {
+	// A deferred manual check must also resume in subscription-only mode.
+	// unchanged() already filters the debounce for matching input files.
+	if prior.State == "deferred" {
+		return true
+	}
 	if prior.Source == id && prior.Retry > up {
 		return false
 	}
